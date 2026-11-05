@@ -1,0 +1,14 @@
+import { defineConfig } from "@playwright/test";
+
+const baseURL = process.env.VIEWER_TEST_URL ?? "http://127.0.0.1:1420";
+
+export default defineConfig({
+  testDir: "./tests",
+  testMatch: "**/*.spec.ts",
+  use: { baseURL, viewport: { width: 1280, height: 800 } },
+  webServer: process.env.VIEWER_TEST_URL ? undefined : {
+    command: "npm run dev -- --host 127.0.0.1",
+    url: "http://127.0.0.1:1420",
+    reuseExistingServer: !process.env.CI,
+  },
+});

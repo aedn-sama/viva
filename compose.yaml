@@ -1,0 +1,7 @@
+services:
+  viewer:
+    build:
+      context: .
+    image: viewer-facettes-la-mochi:local
+    restart: unless-stopped
+    # Access through https://viewer.home on the existing Docker network.
