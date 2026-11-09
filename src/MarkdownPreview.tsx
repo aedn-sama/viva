@@ -39,13 +39,15 @@ function highlightText(query: string) {
 
 export const MarkdownPreview = memo(function MarkdownPreview({ text, query, activeMatch, onMatchCount }: MarkdownPreviewProps) {
   const container = useRef<HTMLElement>(null);
+  const previousSearch = useRef({ query, activeMatch });
   const content = useMemo(() => <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[highlightText(query)]}>{text}</Markdown>, [text, query]);
 
   useEffect(() => {
     const hits = container.current?.querySelectorAll<HTMLElement>("mark[data-search-hit]") ?? [];
     onMatchCount(hits.length);
     hits.forEach((hit, index) => hit.classList.toggle("active-search-match", index === activeMatch));
-    hits[activeMatch]?.scrollIntoView?.({ block: "center" });
+    if (previousSearch.current.query !== query || previousSearch.current.activeMatch !== activeMatch) hits[activeMatch]?.scrollIntoView?.({ block: "center" });
+    previousSearch.current = { query, activeMatch };
   }, [text, query, activeMatch, onMatchCount]);
 
   return <article ref={container} className="markdown-preview" aria-label="Markdown preview">{content}</article>;

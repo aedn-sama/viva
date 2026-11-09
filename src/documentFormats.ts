@@ -3,15 +3,16 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import formatXml from "xml-formatter";
 
-export type Language = "JSON" | "XML" | "YAML" | "Markdown" | "Text" | "TOML" | "JSON5" | "JSONL";
-export type DataLanguage = Exclude<Language, "XML" | "Markdown" | "Text">;
+export type Language = "JSON" | "XML" | "YAML" | "Markdown" | "Text" | "TOML" | "JSON5" | "JSONL" | "CSV" | "SQL";
+export type DataLanguage = Exclude<Language, "XML" | "Markdown" | "Text" | "CSV" | "SQL">;
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
-export type PastedLanguage = Extract<Language, "JSON" | "XML" | "Markdown" | "Text">;
+export type PastedLanguage = Extract<Language, "JSON" | "XML" | "Markdown" | "Text" | "SQL">;
 export type FormatValidators = { isValidXml: (text: string) => boolean };
 
 export const fileExtensions: Record<Language, string[]> = {
   JSON: ["json"], XML: ["xml"], YAML: ["yaml", "yml"],
-  Markdown: ["md", "markdown"], Text: ["txt"], TOML: ["toml"], JSON5: ["json5"], JSONL: ["jsonl"],
+  Markdown: ["md", "markdown"], Text: ["txt"], TOML: ["toml"], JSON5: ["json5"], JSONL: ["jsonl"], CSV: ["csv"],
+  SQL: ["sql"],
 };
 export const fileAccept = Object.values(fileExtensions).flat().map((extension) => `.${extension}`).join(",");
 
@@ -26,11 +27,32 @@ export function escapeBareXmlAmpersands(text: string): string {
   return text.replace(/<!\[CDATA\[[\s\S]*?\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|&(?!(?:#\d+|#x[\dA-Fa-f]+|[\p{L}_:][\p{L}\p{N}\p{M}_.:\-\u00B7\u203F\u2040]*);)/gu, (token) => token === "&" ? "&amp;" : token);
 }
 
+function looksLikeSql(text: string): boolean {
+  const statement = text.replace(/^(?:\s+|--[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/)*/, "");
+  // Require statement structure, rather than words such as "select" or "update" in prose.
+  return [
+    /^SELECT\s+(?:DISTINCT\s+|ALL\s+)?(?:\*|[-+]?\d|['"`[(]|\w+\s*\()/i,
+    /^SELECT\s+(?:DISTINCT\s+|ALL\s+)?[\w."`[\]]+(?:\s+AS\s+[\w."`[\]]+)?(?:\s*,\s*[\w."`[\]]+(?:\s+AS\s+[\w."`[\]]+)?)*\s+FROM\s+\S/i,
+    /^SELECT\s+\S[\s\S]*\bFROM\s+\S[\s\S]*;\s*$/i,
+    /^WITH\s+(?:RECURSIVE\s+)?\S+(?:\s*\([^)]*\))?\s+AS\s*\(/i,
+    /^INSERT\s+INTO\s+\S/i,
+    /^UPDATE\s+\S+\s+SET\s+\S/i,
+    /^DELETE\s+FROM\s+\S+(?:\s+(?:WHERE|USING|RETURNING)\b|\s*;|\s*$)/i,
+    /^CREATE\s+(?:OR\s+REPLACE\s+)?(?:(?:TEMPORARY|TEMP|UNIQUE)\s+)?(?:TABLE|VIEW|INDEX|DATABASE|SCHEMA|FUNCTION|PROCEDURE|TRIGGER)\s+\S[\s\S]*[;(]/i,
+    /^ALTER\s+TABLE\s+\S+\s+(?:ADD|DROP|ALTER|RENAME|MODIFY)\s+\S/i,
+    /^DROP\s+(?:TABLE|VIEW|INDEX|DATABASE|SCHEMA|FUNCTION|PROCEDURE|TRIGGER)\s+\S+[^;]*;/i,
+    /^TRUNCATE\s+TABLE\s+\S/i,
+    /^EXPLAIN\s+(?:ANALYZE\s+)?(?:SELECT|WITH|INSERT|UPDATE|DELETE)\s+\S/i,
+    /^(?:BEGIN(?:\s+TRANSACTION)?|START\s+TRANSACTION|COMMIT|ROLLBACK)\s*;/i,
+  ].some((pattern) => pattern.test(statement));
+}
+
 export function detectPastedLanguage(text: string, validators: FormatValidators): PastedLanguage {
   const content = text.trim();
   if (!content) return "Text";
   if (parseData(content, "JSON").ok) return "JSON";
   if (content.startsWith("<") && validators.isValidXml(content)) return "XML";
+  if (looksLikeSql(content)) return "SQL";
   const markdownBlock = /^(?: {0,3}#{1,6}\s+\S| {0,3}(?:`{3,}|~{3,})| {0,3}>\s+\S|\s*[-+*]\s+\S|\s*\d+[.)]\s+\S| {0,3}(?:\*\s*){3,}$| {0,3}(?:-\s*){3,}$| {0,3}(?:_\s*){3,}$)/m;
   const markdownHeadingOrTable = /\S[^\n]*\n {0,3}(?:={3,}|-{3,})\s*$|^\s*\|?.+\|.+\n\s*\|?\s*:?-{3,}:?\s*\|/m;
   const markdownInline = /!?\[[^\]\n]+\]\([^\n)]+\)|(`+)[^`\n]+\1|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|(?:^|\s)\*[^*\s][^*\n]*\*(?=\s|[.,!?;:]|$)|(?:^|\s)_[^_\s][^_\n]*_(?=\s|[.,!?;:]|$)/m;
@@ -44,6 +66,14 @@ export function fileNameWithExtension(name: string, extension: string): Result<s
   }
   const dot = name.lastIndexOf(".");
   return { ok: true, value: `${dot > 0 ? name.slice(0, dot) : name}.${normalized}` };
+}
+
+export function validateFileName(name: string): Result<string> {
+  const value = name.trim();
+  if (!value || value === "." || value === ".." || /[<>:"/\\|?*]|\p{Cc}/u.test(value) || value.endsWith(".") || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)) {
+    return { ok: false, error: "Invalid filename" };
+  }
+  return { ok: true, value };
 }
 
 export function isSupportedFile(name: string): boolean {
@@ -79,6 +109,8 @@ export function parseData(text: string, language: DataLanguage): Result<unknown>
 }
 
 export function prettyPrint(text: string, language: Language): Result<string> {
+  if (language === "SQL") return { ok: false, error: "SQL uses a source preview" };
+  if (language === "CSV") return { ok: false, error: "CSV uses a table preview" };
   if (language === "Markdown") return { ok: false, error: "Markdown uses a rendered preview" };
   if (language === "Text") return { ok: false, error: "Plain text has no formatting rules" };
   try {

@@ -1,10 +1,12 @@
 # viewMosch
 
-Desktop and browser viewer and editor for JSON, JSON5, JSONL, XML, YAML, TOML, Markdown, and plain text (`.txt`) files. Structured documents use a virtualized tree that renders only the viewport. Markdown files show a rendered preview on the left and editable source on the right. Plain text files show their literal content with whitespace preserved.
+Desktop and browser viewer and editor for JSON, JSON5, JSONL, XML, YAML, TOML, Markdown, SQL (`.sql`), and plain text (`.txt`) files. Structured documents use a virtualized tree that renders only the viewport. Markdown files show a rendered preview on the left and editable source on the right. Plain text files show their literal content with whitespace preserved.
 
 Open files through the file picker or drag and drop. Save with **Ctrl+S**. The desktop app opens a native save dialog; the browser downloads the current document using its original filename. Structured documents support text search and JSONPath (XPath for XML). Markdown supports text search over rendered content, highlighted matches, and previous/next navigation, including headings, tables, task lists, and code blocks.
 
 Plain text supports text search, highlighted matches, and previous/next navigation. Edit its source on the right and save as `.txt`. Path search and Pretty Print are hidden for plain text. Like Markdown, the plain text preview renders the full document, which costs more memory for large files than the virtualized tree.
+
+SQL files use syntax highlighting in both the preview and editor, with text search, match navigation, and `.sql` saving. Pasted SQL is detected from common statement patterns, including leading comments. Select SQL manually for incomplete statements or dialect-specific scripts that detection does not recognize. SQL uses a source preview, so path search and Pretty Print are hidden. The SQL preview renders the full document.
 
 **Pretty Print** formats the current structured document; invalid input stays unchanged. JSONL keeps one JSON record per line, and errors identify the failing line. JSON5 and TOML formatting normalizes layout and removes comments. TOML preserves integer precision and date/time types. XML formatting preserves mixed content and `xml:space`. Markdown renders the full document, so very large Markdown files cost more memory and rendering time than the virtualized tree.
 
