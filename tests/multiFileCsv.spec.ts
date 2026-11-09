@@ -9,7 +9,7 @@ async function open(page: Page, documents: Array<{ name: string; text: string }>
 }
 async function format(page: Page, extension: string) {
   await page.getByRole("button", { name: "Edit file extension", exact: true }).dblclick();
-  const input = page.getByRole("textbox", { name: "File extension", exact: true });
+  const input = page.getByRole("combobox", { name: "File extension", exact: true });
   await input.fill(extension);
   await input.press("Enter");
 }
@@ -28,6 +28,14 @@ async function paste(page: Page, text: string) {
     clipboardData.setData("text/plain", text);
     element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
   }, text);
+}
+async function resizeColumn(page: Page, column: string, delta: number) {
+  const box = await page.getByRole("separator", { name: `Resize column ${column}`, exact: true }).boundingBox();
+  if (!box) throw new Error("Missing CSV resize handle");
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + delta, box.y + box.height / 2, { steps: 8 });
+  await page.mouse.up();
 }
 async function shortcut(page: Page, key: string, shiftKey = false) {
   await expect(page.getByRole("tab", { selected: true })).toBeVisible();
@@ -182,6 +190,65 @@ test("copies single cells, whole columns and dragged rectangles", async ({ page,
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("Alice\t001\ta,b\r\nBob\t002\tlast");
 });
 
+test("fits CSV columns on first display and resizes without changing selection", async ({ page }) => {
+  const longValue = "long column value ".repeat(30);
+  const text = ["id,note,description", ...Array.from({ length: 100 }, (_, row) => `${row},${row === 99 ? "value beyond the first viewport" : "short"},${longValue}`)].join("\n");
+  await open(page, [{ name: "widths.csv", text }]);
+  await format(page, "csv");
+  await page.evaluate(() => document.fonts.ready);
+  const first = page.getByRole("columnheader", { name: "Column A", exact: true });
+  const second = page.getByRole("columnheader", { name: "Column B", exact: true });
+  const third = page.getByRole("columnheader", { name: "Column C", exact: true });
+  const firstWidth = await first.evaluate((cell) => cell.getBoundingClientRect().width);
+  const fittedWidth = await second.evaluate((cell) => cell.getBoundingClientRect().width);
+  expect(firstWidth).toBeLessThan(100);
+  expect(fittedWidth).toBeGreaterThan(200);
+  expect(fittedWidth).toBeLessThan(400);
+  expect(await third.evaluate((cell) => cell.getBoundingClientRect().width)).toBeLessThanOrEqual(480);
+  await page.getByRole("gridcell", { name: "A2", exact: true }).click();
+  const handle = page.getByRole("separator", { name: "Resize column B", exact: true });
+  await resizeColumn(page, "B", 80);
+  await expect.poll(() => second.evaluate((cell) => cell.getBoundingClientRect().width)).toBeCloseTo(fittedWidth + 80, 0);
+  expect(await first.evaluate((cell) => cell.getBoundingClientRect().width)).toBe(firstWidth);
+  await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(1);
+  await expect(page.getByRole("gridcell", { name: "A2", exact: true })).toHaveAttribute("aria-selected", "true");
+  await handle.dblclick();
+  await expect.poll(() => second.evaluate((cell) => cell.getBoundingClientRect().width)).toBe(fittedWidth);
+  await handle.focus();
+  await handle.press("ArrowLeft");
+  await expect.poll(() => second.evaluate((cell) => cell.getBoundingClientRect().width)).toBe(fittedWidth - 10);
+  await handle.press("Home");
+  await expect.poll(() => second.evaluate((cell) => cell.getBoundingClientRect().width)).toBe(fittedWidth);
+  await resizeColumn(page, "B", -fittedWidth);
+  await expect.poll(() => second.evaluate((cell) => cell.getBoundingClientRect().width)).toBe(48);
+});
+
+test("uses resized widths for CSV search, keyboard navigation and rectangle selection", async ({ page }) => {
+  const rows = Array.from({ length: 4 }, (_, row) => Array.from({ length: 60 }, (_, column) => column === 26 && row === 2 ? "needle" : `${row}:${column} ${"x".repeat(column % 4 * 10)}`));
+  await open(page, [{ name: "navigation.csv", text: rows.map((row) => row.join(",")).join("\n") }]);
+  await format(page, "csv");
+  await resizeColumn(page, "A", 220);
+  await page.getByRole("textbox", { name: "Search document" }).fill("needle");
+  await expect(page.locator(".active-search-match")).toHaveText("needle");
+  await expect(page.locator(".active-search-match")).toBeInViewport();
+  await page.locator(".tree-scroll").evaluate((element) => {
+    const cell = element.querySelector('[aria-label="AA2"]');
+    if (!cell) throw new Error("Missing CSV cell");
+    element.scrollLeft += cell.getBoundingClientRect().left - element.getBoundingClientRect().left - 58;
+  });
+  const start = await page.getByRole("gridcell", { name: "AA2", exact: true }).boundingBox();
+  const end = await page.getByRole("gridcell", { name: "AC3", exact: true }).boundingBox();
+  if (!start || !end) throw new Error("Missing CSV cells");
+  await page.mouse.move(start.x + 20, start.y + 14);
+  await page.mouse.down();
+  await page.mouse.move(end.x + 20, end.y + 14, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator('[role="gridcell"][aria-selected="true"]')).toHaveCount(6);
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("gridcell", { name: "AD3", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("gridcell", { name: "AD3", exact: true })).toBeInViewport();
+});
+
 test("keeps CSV delimiter and selection per tab and virtualizes both axes", async ({ page }) => {
   const text = Array.from({ length: 2000 }, (_, row) => Array.from({ length: 80 }, (_, column) => `${row}:${column}`).join(";")).join("\n");
   await open(page, [{ name: "large.csv", text }]);
@@ -189,7 +256,10 @@ test("keeps CSV delimiter and selection per tab and virtualizes both axes", asyn
   await page.getByRole("combobox", { name: "CSV delimiter" }).selectOption(";");
   await page.getByRole("gridcell", { name: "B2", exact: true }).click();
   expect(await page.getByRole("gridcell").count()).toBeLessThan(500);
-  await page.locator(".tree-scroll").evaluate((element) => { element.scrollTop = 28000; element.scrollLeft = 4000; });
+  await page.getByRole("textbox", { name: "Search document" }).fill("1000:26");
+  await expect(page.locator(".match-count")).toHaveText("1 / 1");
+  await page.getByRole("textbox", { name: "Search document" }).clear();
+  await page.locator(".tree-scroll").evaluate((element) => { element.scrollTop = 28000; });
   await expect(page.getByRole("gridcell", { name: "AA1001", exact: true })).toHaveText("1000:26");
   expect(await page.getByRole("gridcell").count()).toBeLessThan(500);
   await page.getByRole("button", { name: "New file", exact: true }).click();
