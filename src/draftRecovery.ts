@@ -1,6 +1,6 @@
 import { fileExtensions, type Result } from "./documentFormats";
 import { initialTabs, type DocumentTab, type PreviewState, type TabsState } from "./documentTabs";
-import type { CsvSelection } from "./csv";
+import { isCsvDelimiter, type CsvSelection } from "./csv";
 
 export type EditorRecovery = { state: unknown; scrollTop: number; scrollLeft: number };
 export type EditorRecoveries = Record<string, EditorRecovery>;
@@ -40,7 +40,7 @@ function storedTab(value: unknown): value is StoredTab {
     typeof value.manualFormat === "boolean" && typeof value.isDirty === "boolean" && typeof value.isUntitled === "boolean" &&
     position(preview.scrollTop) && position(preview.scrollLeft) && integer(preview.activeRow) && integer(preview.activeMatch) &&
     typeof preview.query === "string" && (preview.searchMode === "Text" || preview.searchMode === "JSONPath") &&
-    (preview.delimiter === "," || preview.delimiter === ";" || preview.delimiter === "|") && selection(preview.selection) &&
+    isCsvDelimiter(preview.delimiter) && selection(preview.selection) &&
     Array.isArray(preview.expanded) && preview.expanded.every((id) => typeof id === "string");
 }
 

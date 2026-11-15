@@ -1,9 +1,13 @@
 import type { Result } from "./documentFormats";
 
-export type CsvDelimiter = "," | ";" | "|";
+export type CsvDelimiter = "," | ";" | "|" | "\t";
 export type CellPosition = { row: number; column: number };
 export type CsvSelection = { anchor: CellPosition; focus: CellPosition };
 export type CsvTable = { rows: string[][]; columnCount: number };
+
+export function isCsvDelimiter(value: unknown): value is CsvDelimiter {
+  return value === "," || value === ";" || value === "|" || value === "\t";
+}
 
 export function parseCsv(text: string, delimiter: CsvDelimiter): Result<CsvTable> {
   const source = text.replace(/^\uFEFF/, "");

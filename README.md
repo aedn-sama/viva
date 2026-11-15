@@ -17,6 +17,27 @@ npm install
 npm run tauri dev
 ```
 
+## Desktop and web builds
+
+Both versions use the same React/TypeScript application in `src/`. Tauri adds native file dialogs and filesystem access for the desktop build; the browser build uses browser file APIs. Desktop and browser drafts are stored separately.
+
+Build a release desktop application on the target operating system after installing its [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
+
+```bash
+npm ci
+npm run tauri build
+```
+
+The installed application includes the compiled frontend and runs without Docker, Node.js, or a development server. It uses the system WebView. Build tools are needed only to develop or package the application. See the Windows section below for `.exe` builds, including cross-building from Linux / WSL.
+
+Build the web version separately:
+
+```bash
+npm run build
+```
+
+Serve `dist/` using a static web server, or use the existing Docker deployment below. Packaging the desktop application does not change the web deployment. Rebuild each distribution to include source changes.
+
 ## Verification
 
 ```bash
@@ -83,3 +104,5 @@ Both commands produce:
 - Installer: `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe`
 
 The installer provides WebView2 setup when needed. The application executable needs WebView2 installed on the destination machine. The builds are unsigned. See [Tauri Windows installer and cross-build prerequisites](https://v2.tauri.app/distribute/windows-installer/).
+
+Run the installer on Windows to install the desktop app. You can also copy `view-mosch.exe` to a Windows folder and launch it directly when WebView2 is already installed. The Windows app runs independently of WSL and the web deployment.

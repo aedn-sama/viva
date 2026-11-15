@@ -7,7 +7,7 @@ import type { RecoveredWorkspace } from "./draftRecovery";
 import { cancelled, droppedHandles, isFileDestination, saveBrowserFile, type BrowserFileHandle, type FileDestination } from "./fileAccess";
 import { TabBar } from "./TabBar";
 import { CsvPreview } from "./CsvPreview";
-import { parseCsv } from "./csv";
+import { isCsvDelimiter, parseCsv } from "./csv";
 import { PlainTextPreview } from "./PlainTextPreview";
 import { open as openDialog, save } from "@tauri-apps/plugin-dialog";
 import { readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
@@ -528,7 +528,7 @@ function Workspace({ recovery, workspace, pendingDrops }: WorkspaceProps) {
     <TabBar tabs={state.tabs} activeId={tab.id} onActivate={(id) => dispatch({ type: "activate", id })} onClose={(id) => dispatch({ type: "close", id })} onNew={() => dispatch({ type: "new" })} onRename={(id, name, changeFormat) => {
       dispatch({ type: "update", id, patch: { fileName: name, message: "", ...(changeFormat ? { language: languageFor(name), manualFormat: true } : {}) } });
     }} />
-    <section id="document-workspace" className={`workspace ${showEditor ? "" : "editor-hidden"}`}><aside className="tree-panel"><div className="tree-header"><span>{isCsv ? "CSV" : isSql ? "SQL" : isPlainText ? "TEXT" : isMarkdown ? "MARKDOWN" : "STRUCTURE"}</span>{isCsv ? <select aria-label="CSV delimiter" value={preview.delimiter} onChange={(event) => updatePreview({ delimiter: event.target.value === ";" ? ";" : event.target.value === "|" ? "|" : ",", selection: null, activeMatch: 0 })}><option value=",">Comma</option><option value=";">Semicolon</option><option value="|">Pipe (|)</option></select> : <span>{isTextPreview ? "" : pathMatchCount !== undefined ? `${pathMatchCount} ${pathName} matches` : displayRoot ? `${displayRoot.childCount} root items` : displayError ? "Invalid" : "No data"}</span>}</div><div ref={treeScroll} className="tree-scroll" tabIndex={0} onKeyDown={isTextPreview ? undefined : navigateTree} onScroll={(event) => {
+    <section id="document-workspace" className={`workspace ${showEditor ? "" : "editor-hidden"}`}><aside className="tree-panel"><div className="tree-header"><span>{isCsv ? "CSV" : isSql ? "SQL" : isPlainText ? "TEXT" : isMarkdown ? "MARKDOWN" : "STRUCTURE"}</span>{isCsv ? <select aria-label="CSV delimiter" value={preview.delimiter} onChange={(event) => updatePreview({ delimiter: isCsvDelimiter(event.target.value) ? event.target.value : ",", selection: null, activeMatch: 0 })}><option value=",">Comma</option><option value=";">Semicolon</option><option value="|">Pipe (|)</option><option value={"\t"}>Tab</option></select> : <span>{isTextPreview ? "" : pathMatchCount !== undefined ? `${pathMatchCount} ${pathName} matches` : displayRoot ? `${displayRoot.childCount} root items` : displayError ? "Invalid" : "No data"}</span>}</div><div ref={treeScroll} className="tree-scroll" tabIndex={0} onKeyDown={isTextPreview ? undefined : navigateTree} onScroll={(event) => {
       const element = event.currentTarget;
       if (element.scrollTop !== scrollTop || element.scrollLeft !== scrollLeft) updatePreview({ scrollTop: element.scrollTop, scrollLeft: element.scrollLeft });
     }}>
