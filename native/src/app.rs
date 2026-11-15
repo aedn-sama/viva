@@ -1,6 +1,7 @@
 use crate::{
     formats::Format,
     platform::{FileIo, FileMessage, SaveRequest},
+    theme,
     workspace::{STORAGE_KEY, SearchMode, Workspace},
 };
 use eframe::egui;
@@ -17,6 +18,7 @@ pub struct ViewerApp {
     replace: Option<String>,
     status: String,
     focus_search: bool,
+    preview_visible: bool,
 }
 
 impl ViewerApp {
@@ -46,23 +48,7 @@ impl ViewerApp {
                 None
             }
         };
-        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
-        cc.egui_ctx.style_mut(|style| {
-            for text_style in [
-                egui::TextStyle::Body,
-                egui::TextStyle::Button,
-                egui::TextStyle::Monospace,
-            ] {
-                if let Some(font) = style.text_styles.get_mut(&text_style) {
-                    font.size = 14.0;
-                }
-            }
-            style.spacing.item_spacing = egui::vec2(8.0, 7.0);
-            style.spacing.button_padding = egui::vec2(10.0, 5.0);
-            style.visuals.selection.bg_fill = egui::Color32::from_rgb(31, 76, 92);
-            style.visuals.panel_fill = egui::Color32::from_rgb(22, 26, 33);
-            style.visuals.window_fill = egui::Color32::from_rgb(26, 31, 39);
-        });
+        theme::apply(&cc.egui_ctx, true);
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(io) = &io {
             let paths = std::env::args_os()
@@ -84,6 +70,7 @@ impl ViewerApp {
             replace: None,
             status,
             focus_search: false,
+            preview_visible: true,
         }
     }
 
@@ -202,74 +189,142 @@ impl ViewerApp {
     }
 
     fn toolbar(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("controls").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                if ui.button("Open").clicked()
-                    && let Some(io) = &self.io
-                {
-                    io.open(ctx);
-                }
-                let saving = self
-                    .io
-                    .as_ref()
-                    .is_some_and(|io| io.saving.contains(&self.workspace.active_id));
-                if ui.add_enabled(!saving, egui::Button::new("Save")).clicked() {
-                    self.save_active(false, ctx);
-                }
-                if ui
-                    .add_enabled(!saving, egui::Button::new("Save As"))
-                    .clicked()
-                {
-                    self.save_active(true, ctx);
-                }
-                ui.separator();
-                let mut format = self.workspace.active().format;
-                egui::ComboBox::from_id_salt("format")
-                    .selected_text(format.name())
-                    .show_ui(ui, |ui| {
-                        for candidate in Format::ALL {
-                            ui.selectable_value(&mut format, candidate, candidate.name());
+        let header = egui::TopBottomPanel::top("ide_header")
+            .exact_height(64.0)
+            .frame(
+                theme::frame(theme::color(ctx, theme::HEADER))
+                    .inner_margin(egui::Margin::symmetric(20, 0)),
+            )
+            .show(ctx, |ui| {
+                ui.horizontal_centered(|ui| {
+                    theme::logo(ui);
+                    let title = ui.add(
+                        egui::Button::new(
+                            egui::RichText::new("viewMosch")
+                                .size(20.0)
+                                .strong()
+                                .color(theme::color(ctx, theme::TEXT)),
+                        )
+                        .frame(false),
+                    );
+                    egui::Popup::menu(&title).show(|ui| {
+                        if ui.button("New file").clicked() {
+                            self.workspace.new_tab();
+                            ui.close();
+                        }
+                        if ui.button("Save As").clicked() {
+                            self.save_active(true, ctx);
+                            ui.close();
+                        }
+                        let mut editor = self.workspace.show_editor;
+                        if ui.checkbox(&mut editor, "Editor").changed() {
+                            self.workspace.show_editor = editor;
+                            if !editor {
+                                self.preview_visible = true;
+                            }
+                        }
+                        if ui.button("Theme").clicked() {
+                            theme::apply(ctx, !ctx.style().visuals.dark_mode);
+                            ui.close();
                         }
                     });
-                if format != self.workspace.active().format {
-                    self.workspace.active_mut().set_format(format);
-                }
-                if ui
-                    .add_enabled(format.is_structured(), egui::Button::new("Pretty Print"))
-                    .clicked()
-                {
-                    self.workspace.active_mut().format_content();
-                }
-                ui.checkbox(&mut self.workspace.show_editor, "Editor");
-                if ui.button("Theme").clicked() {
-                    let theme = if ctx.style().visuals.dark_mode {
-                        egui::ThemePreference::Light
-                    } else {
-                        egui::ThemePreference::Dark
-                    };
-                    ctx.set_theme(theme);
-                }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let saving = self
+                            .io
+                            .as_ref()
+                            .is_some_and(|io| io.saving.contains(&self.workspace.active_id));
+                        let response = ui
+                            .add_enabled_ui(!saving, |ui| {
+                                theme::action(
+                                    ui,
+                                    "Save",
+                                    Some(theme::Icon::Save),
+                                    Some("Ctrl+S"),
+                                    false,
+                                )
+                            })
+                            .inner;
+                        if response.clicked() {
+                            self.save_active(false, ctx);
+                        }
+                        response.context_menu(|ui| {
+                            if ui.button("Save As").clicked() {
+                                self.save_active(true, ctx);
+                                ui.close();
+                            }
+                        });
+                        if theme::action(ui, "Open file", Some(theme::Icon::Folder), None, false)
+                            .clicked()
+                            && let Some(io) = &self.io
+                        {
+                            io.open(ctx);
+                        }
+                    });
+                });
             });
-            self.search_bar(ui);
-        });
+        ctx.layer_painter(header.response.layer_id).hline(
+            header.response.rect.x_range(),
+            header.response.rect.bottom() - 0.5,
+            egui::Stroke::new(1.0_f32, theme::color(ctx, theme::DIVIDER)),
+        );
+        egui::TopBottomPanel::top("ide_search")
+            .exact_height(if self.replace.is_some() { 96.0 } else { 56.0 })
+            .frame(
+                theme::frame(theme::color(ctx, theme::HEADER))
+                    .inner_margin(egui::Margin::symmetric(20, 10)),
+            )
+            .show(ctx, |ui| self.search_bar(ui));
     }
 
     fn search_bar(&mut self, ui: &mut egui::Ui) {
+        let focus_search = std::mem::take(&mut self.focus_search);
         let tab = self.workspace.active_mut();
         ui.horizontal(|ui| {
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut tab.query)
-                    .id_salt("search")
-                    .hint_text("text")
-                    .desired_width(260.0),
-            );
-            response.clone().on_hover_text("Search");
-            if self.focus_search {
-                response.request_focus();
-                self.focus_search = false;
+            let search_width = (ui.available_width() - 610.0).clamp(150.0, 420.0);
+            let input = egui::Frame::new()
+                .fill(theme::color(ui.ctx(), theme::BAR))
+                .stroke(egui::Stroke::new(
+                    1.0_f32,
+                    theme::color(ui.ctx(), theme::BORDER),
+                ))
+                .corner_radius(6)
+                .inner_margin(egui::Margin::symmetric(10, 6))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::hover());
+                        theme::paint_icon(
+                            ui,
+                            rect.center(),
+                            theme::Icon::Search,
+                            theme::color(ui.ctx(), theme::SECONDARY),
+                        );
+                        let search_id = egui::Id::new("ide_search_input");
+                        if focus_search {
+                            ui.memory_mut(|memory| memory.request_focus(search_id));
+                        }
+                        ui.add(
+                            egui::TextEdit::singleline(&mut tab.query)
+                                .id(search_id)
+                                .hint_text("test")
+                                .desired_width(search_width)
+                                .frame(false)
+                                .margin(0),
+                        )
+                    })
+                    .inner
+                })
+                .inner;
+            tab.prepare_preview();
+            if theme::action(ui, "Find", None, None, true).clicked()
+                || (input.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)))
+            {
+                tab.active_match = 0;
+                tab.jump_to_match = true;
             }
             if tab.format.is_structured() {
                 egui::ComboBox::from_id_salt("search_mode")
+                    .width(82.0)
                     .selected_text(match tab.search_mode {
                         SearchMode::Text => "Text",
                         SearchMode::Path => {
@@ -293,20 +348,33 @@ impl ViewerApp {
                         );
                     });
             }
-            tab.prepare_preview();
             if tab.search_mode == SearchMode::Text {
-                if ui.button("Previous").clicked() {
+                if theme::icon_button(ui, "Previous", theme::Icon::Previous).clicked() {
                     tab.move_match(false);
                 }
-                if ui.button("Next").clicked() {
+                if theme::icon_button(ui, "Next", theme::Icon::Next).clicked() {
                     tab.move_match(true);
                 }
                 let count = tab.cache.matches.len();
-                ui.label(format!(
-                    "{} / {count}",
-                    if count == 0 { 0 } else { tab.active_match + 1 }
-                ));
-                if ui.button("Replace").clicked() {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{} / {count}",
+                        if count == 0 { 0 } else { tab.active_match + 1 }
+                    ))
+                    .size(11.0)
+                    .color(theme::color(ui.ctx(), theme::SECONDARY)),
+                );
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Replace")
+                                .size(11.0)
+                                .color(theme::color(ui.ctx(), theme::MUTED)),
+                        )
+                        .frame(false),
+                    )
+                    .clicked()
+                {
                     self.replace = if self.replace.is_some() {
                         None
                     } else {
@@ -314,13 +382,46 @@ impl ViewerApp {
                     };
                 }
             }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let (rect, response) =
+                    ui.allocate_exact_size(egui::vec2(98.0, 32.0), egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::WidgetType::Checkbox,
+                        ui.is_enabled(),
+                        self.preview_visible,
+                        "PREVIEW",
+                    )
+                });
+                let color = if self.preview_visible {
+                    theme::color(ui.ctx(), theme::MUTED)
+                } else {
+                    theme::color(ui.ctx(), theme::SECONDARY)
+                };
+                theme::paint_icon(
+                    ui,
+                    egui::pos2(rect.left() + 12.0, rect.center().y),
+                    theme::Icon::Split,
+                    color,
+                );
+                ui.painter().text(
+                    egui::pos2(rect.left() + 30.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "PREVIEW",
+                    egui::FontId::proportional(11.0),
+                    color,
+                );
+                if response.on_hover_text("Toggle preview").clicked() {
+                    self.preview_visible = !self.preview_visible;
+                }
+            });
         });
         if let Some(replacement) = &mut self.replace {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(replacement)
                         .hint_text("replacement")
-                        .desired_width(260.0),
+                        .desired_width(300.0),
                 );
                 if ui.button("Replace All").clicked() && !tab.query.is_empty() {
                     tab.content =
@@ -329,57 +430,335 @@ impl ViewerApp {
                 }
             });
         }
+        if !self.preview_visible {
+            self.workspace.show_editor = true;
+        }
+        theme::bottom_border(ui, ui.max_rect().expand2(egui::vec2(20.0, 10.0)));
     }
 
     fn tabs(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::top("tabs").show(ctx, |ui| {
-            egui::ScrollArea::horizontal()
-                .id_salt("tab_scroll")
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let mut closing = None;
-                        for tab in &self.workspace.tabs {
-                            let title = if tab.is_dirty() {
-                                format!("{} *", tab.name)
-                            } else {
-                                tab.name.clone()
-                            };
-                            let response =
-                                ui.selectable_label(tab.id == self.workspace.active_id, title);
-                            if response.clicked() {
-                                self.workspace.active_id = tab.id;
-                            }
-                            if response.double_clicked() {
-                                self.rename = Some((tab.id, tab.name.clone()));
-                            }
-                            response.context_menu(|ui| {
-                                if ui.button("Rename").clicked() {
-                                    self.rename = Some((tab.id, tab.name.clone()));
-                                    ui.close();
+        egui::TopBottomPanel::top("ide_tabs")
+            .exact_height(44.0)
+            .frame(theme::frame(theme::color(ctx, theme::BAR)))
+            .show(ctx, |ui| {
+                theme::bottom_border(ui, ui.max_rect());
+                ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+                egui::ScrollArea::horizontal()
+                    .id_salt("tab_scroll")
+                    .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let mut closing = None;
+                            for tab in &mut self.workspace.tabs {
+                                let active = tab.id == self.workspace.active_id;
+                                let font = egui::FontId::proportional(13.0);
+                                let filename = ui.painter().layout_no_wrap(
+                                    tab.name.clone(),
+                                    font,
+                                    if active {
+                                        theme::color(ctx, theme::TEXT)
+                                    } else {
+                                        theme::color(ctx, theme::SECONDARY)
+                                    },
+                                );
+                                let extension = tab.name.rsplit('.').next().unwrap_or("txt");
+                                let badge_text = format!(".{extension}");
+                                let badge = ui.painter().layout_no_wrap(
+                                    badge_text,
+                                    egui::FontId::monospace(10.0),
+                                    theme::color(ctx, theme::MUTED),
+                                );
+                                let width = (filename.size().x.min(190.0)
+                                    + badge.size().x.min(65.0)
+                                    + 82.0)
+                                    .max(170.0);
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(width, 44.0),
+                                    egui::Sense::click(),
+                                );
+                                response.widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::SelectableLabel,
+                                        ui.is_enabled(),
+                                        active,
+                                        &tab.name,
+                                    )
+                                });
+                                if active {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        0,
+                                        theme::color(ctx, theme::ACTIVE_TAB),
+                                    );
                                 }
-                                if ui.button("Close").clicked() {
+                                if response.hovered() && !active {
+                                    ui.painter().rect_filled(
+                                        rect,
+                                        0,
+                                        theme::color(ctx, theme::HEADER),
+                                    );
+                                }
+                                let badge_rect = egui::Rect::from_center_size(
+                                    egui::pos2(
+                                        rect.right() - 51.0 - badge.size().x.min(65.0) / 2.0,
+                                        rect.center().y,
+                                    ),
+                                    egui::vec2(badge.size().x.min(65.0) + 10.0, 19.0),
+                                );
+                                let text_clip = egui::Rect::from_min_max(
+                                    rect.min + egui::vec2(14.0, 0.0),
+                                    egui::pos2(badge_rect.left() - 8.0, rect.bottom()),
+                                );
+                                ui.painter().with_clip_rect(text_clip).galley(
+                                    egui::pos2(
+                                        rect.left() + 14.0,
+                                        rect.center().y - filename.size().y / 2.0,
+                                    ),
+                                    filename,
+                                    theme::color(ctx, theme::TEXT),
+                                );
+                                ui.painter().rect_filled(
+                                    badge_rect,
+                                    4,
+                                    theme::color(ctx, theme::CONTROL),
+                                );
+                                ui.painter().with_clip_rect(badge_rect).galley(
+                                    badge_rect.min + egui::vec2(5.0, 3.0),
+                                    badge,
+                                    theme::color(ctx, theme::MUTED),
+                                );
+                                let badge_response = ui.interact(
+                                    badge_rect,
+                                    ui.id().with(("format", tab.id)),
+                                    egui::Sense::click(),
+                                );
+                                badge_response.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        "File format",
+                                    )
+                                });
+                                egui::Popup::menu(&badge_response).show(|ui| {
+                                    let mut format = tab.format;
+                                    for candidate in Format::ALL {
+                                        if ui
+                                            .selectable_value(
+                                                &mut format,
+                                                candidate,
+                                                candidate.name(),
+                                            )
+                                            .clicked()
+                                        {
+                                            ui.close();
+                                        }
+                                    }
+                                    if format != tab.format {
+                                        tab.set_format(format);
+                                    }
+                                });
+                                if tab.is_dirty() {
+                                    ui.painter().circle_filled(
+                                        egui::pos2(rect.right() - 35.0, rect.center().y),
+                                        2.5,
+                                        theme::color(ctx, theme::ACCENT),
+                                    );
+                                }
+                                let close_rect = egui::Rect::from_center_size(
+                                    egui::pos2(rect.right() - 15.0, rect.center().y),
+                                    egui::vec2(22.0, 26.0),
+                                );
+                                let close = ui.interact(
+                                    close_rect,
+                                    ui.id().with(("close", tab.id)),
+                                    egui::Sense::click(),
+                                );
+                                close.widget_info(|| {
+                                    egui::WidgetInfo::labeled(
+                                        egui::WidgetType::Button,
+                                        true,
+                                        format!("Close {}", tab.name),
+                                    )
+                                });
+                                if close.hovered() {
+                                    ui.painter().rect_filled(
+                                        close_rect,
+                                        4,
+                                        theme::color(ctx, theme::CONTROL),
+                                    );
+                                }
+                                ui.painter().text(
+                                    close_rect.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "×",
+                                    egui::FontId::proportional(17.0),
+                                    theme::color(ctx, theme::SECONDARY),
+                                );
+                                if close.clicked() {
                                     closing = Some(tab.id);
-                                    ui.close();
                                 }
-                            });
-                            if ui
-                                .small_button("×")
-                                .on_hover_text(format!("Close {}", tab.name))
-                                .clicked()
-                            {
-                                closing = Some(tab.id);
+                                ui.painter().vline(
+                                    rect.right() - 0.5,
+                                    rect.y_range().shrink(10.0),
+                                    egui::Stroke::new(1.0_f32, theme::color(ctx, theme::DIVIDER)),
+                                );
+                                if active {
+                                    ui.painter().hline(
+                                        rect.x_range(),
+                                        rect.bottom() - 1.0,
+                                        egui::Stroke::new(
+                                            2.0_f32,
+                                            theme::color(ctx, theme::ACCENT),
+                                        ),
+                                    );
+                                }
+                                if response.clicked()
+                                    && !badge_response.clicked()
+                                    && !close.clicked()
+                                {
+                                    self.workspace.active_id = tab.id;
+                                }
+                                if response.double_clicked() {
+                                    self.rename = Some((tab.id, tab.name.clone()));
+                                }
+                                response.context_menu(|ui| {
+                                    if ui.button("Rename").clicked() {
+                                        self.rename = Some((tab.id, tab.name.clone()));
+                                        ui.close();
+                                    }
+                                    if ui.button("Close").clicked() {
+                                        closing = Some(tab.id);
+                                        ui.close();
+                                    }
+                                });
                             }
-                            ui.separator();
-                        }
-                        if let Some(id) = closing {
-                            self.request_close(id);
-                        }
-                        if ui.button("+").on_hover_text("New file").clicked() {
-                            self.workspace.new_tab();
-                        }
+                            if let Some(id) = closing {
+                                self.request_close(id);
+                            }
+                            let response = ui.add_sized(
+                                [44.0, 44.0],
+                                egui::Button::new(
+                                    egui::RichText::new("+")
+                                        .size(22.0)
+                                        .color(theme::color(ctx, theme::SECONDARY)),
+                                )
+                                .frame(false),
+                            );
+                            if response.on_hover_text("New file").clicked() {
+                                self.workspace.new_tab();
+                            }
+                        });
+                    });
+            });
+    }
+
+    fn footer(&self, ctx: &egui::Context) {
+        egui::TopBottomPanel::bottom("ide_status")
+            .exact_height(24.0)
+            .frame(
+                theme::frame(theme::color(ctx, theme::BAR))
+                    .inner_margin(egui::Margin::symmetric(16, 0)),
+            )
+            .show(ctx, |ui| {
+                ui.painter().hline(
+                    ui.max_rect().x_range().expand(16.0),
+                    ui.max_rect().top() + 0.5,
+                    egui::Stroke::new(1.0_f32, theme::color(ctx, theme::DIVIDER)),
+                );
+                ui.horizontal_centered(|ui| {
+                    let tab = self.workspace.active();
+                    let size = if tab.content.len() < 1024 {
+                        format!("{} B", tab.content.len())
+                    } else {
+                        format!("{:.1} KB", tab.content.len() as f64 / 1024.0)
+                    };
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "{}  •  {size}  •  {}",
+                            tab.name,
+                            tab.format.name()
+                        ))
+                        .monospace()
+                        .size(11.0)
+                        .color(theme::color(ctx, theme::SECONDARY)),
+                    );
+                    let (message, color) = if !self.status.is_empty() {
+                        (self.status.as_str(), egui::Color32::LIGHT_RED)
+                    } else if let Some(error) = &tab.cache.error {
+                        (error.as_str(), egui::Color32::LIGHT_RED)
+                    } else if tab.status.is_empty() {
+                        ("ready", theme::color(ctx, theme::GREEN))
+                    } else {
+                        (tab.status.as_str(), theme::color(ctx, theme::GREEN))
+                    };
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(message)
+                                    .size(11.0)
+                                    .color(theme::color(ctx, theme::MUTED)),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(message);
+                        let (rect, _) =
+                            ui.allocate_exact_size(egui::vec2(7.0, 8.0), egui::Sense::hover());
+                        ui.painter().circle_filled(rect.center(), 3.0, color);
                     });
                 });
-        });
+            });
+    }
+
+    fn workspace(&mut self, ctx: &egui::Context) {
+        self.workspace.active_mut().prepare_preview();
+        self.footer(ctx);
+        if self.preview_visible && self.workspace.show_editor {
+            let width = ctx.available_rect().width();
+            let panel_id = egui::Id::new("ide_preview_panel");
+            let width_id = egui::Id::new("ide_workspace_width");
+            let previous_width = ctx.data_mut(|data| data.get_persisted::<f32>(width_id));
+            if let Some(previous) =
+                previous_width.filter(|previous| *previous > 0.0 && (*previous - width).abs() > 0.5)
+                && let Some(mut state) = egui::containers::panel::PanelState::load(ctx, panel_id)
+            {
+                let scaled = (state.rect.width() * width / previous)
+                    .clamp(260.0, (width - 260.0).max(260.0));
+                state.rect.max.x = state.rect.min.x + scaled;
+                ctx.data_mut(|data| data.insert_persisted(panel_id, state));
+            }
+            ctx.data_mut(|data| data.insert_persisted(width_id, width));
+            let panel = egui::SidePanel::left("ide_preview_panel")
+                .default_width(width / 2.0)
+                .width_range(260.0..=(width - 260.0).max(260.0))
+                .resizable(true)
+                .show_separator_line(false)
+                .frame(theme::frame(theme::color(ctx, theme::CANVAS)))
+                .show(ctx, |ui| {
+                    crate::preview::show(ui, self.workspace.active_mut(), &mut self.markdown);
+                });
+            ctx.layer_painter(panel.response.layer_id).vline(
+                panel.response.rect.right() - 0.5,
+                panel.response.rect.y_range(),
+                egui::Stroke::new(1.0_f32, theme::color(ctx, theme::DIVIDER)),
+            );
+            egui::CentralPanel::default()
+                .frame(theme::frame(theme::color(ctx, theme::CANVAS)))
+                .show(ctx, |ui| {
+                    crate::preview::editor(ui, self.workspace.active_mut());
+                });
+        } else if self.preview_visible {
+            egui::CentralPanel::default()
+                .frame(theme::frame(theme::color(ctx, theme::CANVAS)))
+                .show(ctx, |ui| {
+                    crate::preview::show(ui, self.workspace.active_mut(), &mut self.markdown);
+                });
+        } else {
+            egui::CentralPanel::default()
+                .frame(theme::frame(theme::color(ctx, theme::CANVAS)))
+                .show(ctx, |ui| {
+                    crate::preview::editor(ui, self.workspace.active_mut());
+                });
+        }
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -498,41 +877,7 @@ impl eframe::App for ViewerApp {
         }
         self.toolbar(ctx);
         self.tabs(ctx);
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                let tab = self.workspace.active();
-                ui.label(&tab.name);
-                ui.separator();
-                ui.label(format!("{} bytes", tab.content.len()));
-                ui.separator();
-                ui.label(tab.format.name());
-                if !tab.status.is_empty() {
-                    ui.separator();
-                    ui.label(&tab.status);
-                }
-                if !self.status.is_empty() {
-                    ui.separator();
-                    ui.colored_label(egui::Color32::LIGHT_RED, &self.status);
-                }
-            });
-        });
-        self.workspace.active_mut().prepare_preview();
-        if self.workspace.show_editor {
-            egui::SidePanel::left("preview_panel")
-                .default_width(600.0)
-                .width_range(200.0..=2000.0)
-                .resizable(true)
-                .show(ctx, |ui| {
-                    crate::preview::show(ui, self.workspace.active_mut(), &mut self.markdown);
-                });
-            egui::CentralPanel::default().show(ctx, |ui| {
-                crate::preview::editor(ui, self.workspace.active_mut());
-            });
-        } else {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                crate::preview::show(ui, self.workspace.active_mut(), &mut self.markdown);
-            });
-        }
+        self.workspace(ctx);
         self.dialogs(ctx);
     }
 

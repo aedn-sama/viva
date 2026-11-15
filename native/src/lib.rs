@@ -2,6 +2,7 @@ mod app;
 pub mod formats;
 mod platform;
 mod preview;
+mod theme;
 pub mod workspace;
 
 pub use app::ViewerApp;

@@ -6,7 +6,7 @@ The existing React web deployment and Tauri build remain available. They are sep
 
 ## Controls
 
-Open one or more files with **Open**, drag and drop, or pass paths to the Windows executable. Double-click a tab to rename it. Select a format from the format control. Structured data has a virtualized tree, CSV has a table virtualized in both axes with resizable columns and rectangular selection, Markdown has a rendered preview, and SQL/plain text have source previews. The editor supports syntax highlighting, undo and redo. Invalid documents remain editable and show the parser error.
+Open one or more files with **Open file**, drag and drop, or pass paths to the Windows executable. Double-click a tab to rename it. Click its extension badge to select a format. The **viewMosch** title opens the application menu with **New file**, **Save As**, editor visibility and theme switching. **Save As** is also available from the Save button context menu. **PREVIEW** toggles the preview pane; the initial workspace is split equally and remains resizable. Code panes have line-number gutters that scroll with their content. Structured data has a virtualized tree, CSV has a table virtualized in both axes with resizable columns and rectangular selection, Markdown has a rendered preview, and SQL/plain text have source previews. The editor supports syntax highlighting, undo and redo. Invalid documents remain editable and show the parser error.
 
 Text search highlights source matches. **Next** / **Previous** select the match in the editor. Tree search also filters the structure. Structured formats support JSONPath; XML supports XPath, including namespace prefixes declared on the root element. **Replace All** replaces literal matches, case-insensitively. CSV supports comma, semicolon, pipe and tab delimiters. Use **Copy** or the cell context menu to copy a selection as TSV.
 
@@ -25,7 +25,7 @@ Desktop saves overwrite the opened file; **Save As** chooses a destination. Brow
 
 ## Migration differences
 
-The editor is egui's text editor rather than CodeMirror. Rectangular **text editor** selection and recovery of undo history/cursor position across restarts have not been ported. CSV rectangular selection is supported. Markdown search currently searches source, and remote Markdown images are disabled. Browser saves download files rather than overwriting previously opened browser file handles. TOML/JSON5 formatting removes comments. XML formatting preserves mixed-content and `xml:space="preserve"` documents without adding indentation.
+The editor is egui's text editor rather than CodeMirror. The **Column select** chip is disabled to reflect the existing limitation. Rectangular **text editor** selection and recovery of undo history/cursor position across restarts have not been ported. CSV rectangular selection is supported. Markdown search currently searches source, and remote Markdown images are disabled. Browser saves download files rather than overwriting previously opened browser file handles. TOML/JSON5 formatting removes comments. XML formatting preserves mixed-content and `xml:space="preserve"` documents without adding indentation.
 
 The source editor and source/Markdown previews lay out the full document. Tree rows and CSV cells are virtualized; large-file memory use still depends on document size and on whether the editor is visible.
 
@@ -86,4 +86,4 @@ npm run build:egui:web
 node native/browser-smoke.mjs
 ```
 
-The browser smoke test uses the repository's Playwright dependency and installed Chromium. It starts its own local static server and tests WASM startup, UTF-8 file open/save, tabs, paste detection, Markdown, recovery, and IndexedDB snapshots larger than 5 MiB. Screenshots are written under the ignored `test-results/egui/` directory. Rust tests cover parsers, formatting, JSONPath/XPath, CSV selection, virtual tree rows, asynchronous save ownership and recovery validation.
+The browser smoke test uses the repository's Playwright dependency and installed Chromium. It starts its own local static server and tests WASM startup, UTF-8 file open/save, tabs, paste detection, Markdown, recovery, header file actions, search focus, preview toggling and editing, and IndexedDB snapshots larger than 5 MiB. It also captures SQL, compact-window and scrolled-code layouts. Screenshots are written under the ignored `test-results/egui/` directory. Rust tests cover parsers, formatting, JSONPath/XPath, CSV selection, virtual tree rows, asynchronous save ownership and recovery validation.

@@ -46,7 +46,7 @@ try {
 
   await page.keyboard.press("Control+n");
   await expect.poll(async () => (await snapshot())?.tabs.length, { timeout: 10000 }).toBe(2);
-  await page.mouse.click(850, 180);
+  await page.mouse.click(850, 240);
   const pasted = "# Native and browser\n\n**Éloïse**\n";
   await page.evaluate((text) => navigator.clipboard.writeText(text), pasted);
   await page.keyboard.press("Control+v");
@@ -60,6 +60,42 @@ try {
   await page.keyboard.press("Control+s");
   assert.equal((await readFile(await (await recoveredDownload).path())).toString("utf8"), pasted);
 
+  const sql = "-- Customer lookup\nSELECT id, name, email\nFROM customers\nWHERE active = true\nORDER BY name;\n";
+  const chooser = page.waitForEvent("filechooser");
+  await page.mouse.click(1080, 32);
+  await (await chooser).setFiles({ name: "customers.sql", mimeType: "text/plain", buffer: Buffer.from(sql) });
+  await expect.poll(async () => (await snapshot())?.tabs.at(-1)?.name, { timeout: 10000 }).toBe("customers.sql");
+  await page.keyboard.press("Control+f");
+  await page.keyboard.insertText("customers");
+  await expect.poll(async () => (await snapshot())?.tabs.at(-1)?.query, { timeout: 10000 }).toBe("customers");
+  await page.mouse.click(518, 90);
+  await page.screenshot({ path: resolve(screenshots, "sql.png") });
+  // Hide the preview and edit in the left half of the now full-width editor.
+  await page.mouse.click(1210, 90);
+  await page.mouse.click(170, 230);
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.insertText("-- edited");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await snapshot())?.tabs.at(-1)?.content, { timeout: 10000 }).toBe("-- edited\n" + sql);
+  await page.mouse.click(1210, 90);
+  await page.screenshot({ path: resolve(screenshots, "sql-edited.png") });
+  await page.setViewportSize({ width: 800, height: 600 });
+  await page.screenshot({ path: resolve(screenshots, "compact.png") });
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  const scrollingSql = Array.from({ length: 120 }, (_, row) => `SELECT ${row} AS row_number;`).join("\n");
+  await page.locator('input[type="file"]').setInputFiles({ name: "scroll.sql", mimeType: "text/plain", buffer: Buffer.from(scrollingSql) });
+  await expect.poll(async () => (await snapshot())?.tabs.at(-1)?.name, { timeout: 10000 }).toBe("scroll.sql");
+  await page.mouse.click(850, 240);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.keyboard.press("Control+End");
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.mouse.move(220, 420);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.mouse.wheel(0, 2400);
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await page.screenshot({ path: resolve(screenshots, "scrolled.png") });
+
   // The recovery store must support documents beyond localStorage's usual quota.
   const large = "x".repeat(6 * 1024 * 1024);
   await page.evaluate(async (text) => {
@@ -71,7 +107,7 @@ try {
   }, large);
   assert.equal((await snapshot()).tabs[0].content.length, large.length);
   assert.deepEqual(errors, []);
-  console.log("PASS: WASM startup, UTF-8 open/save, tabs, paste detection, Markdown, recovery and >5 MiB IndexedDB snapshot");
+  console.log("PASS: WASM startup, UTF-8 open/save, tabs, paste detection, Markdown, recovery, header actions, search, preview toggle and >5 MiB IndexedDB snapshot");
   await context.close();
 } finally {
   await browser.close();

@@ -1,5 +1,6 @@
 use crate::{
     formats::{self, Cell, Format, NodeKind, Selection},
+    theme,
     workspace::{SearchMode, Tab},
 };
 use eframe::egui::{self, Color32, FontId, RichText};
@@ -9,64 +10,96 @@ const ROW_HEIGHT: f32 = 26.0;
 
 pub fn show(ui: &mut egui::Ui, tab: &mut Tab, markdown: &mut CommonMarkCache) {
     ui.push_id(tab.id, |ui| {
-        ui.horizontal(|ui| {
-            ui.strong(if tab.format.is_structured() {
-                "Structure"
-            } else {
-                tab.format.name()
-            });
-            if tab.format == Format::Csv {
-                let previous = tab.delimiter;
-                egui::ComboBox::from_id_salt("delimiter")
-                    .selected_text(delimiter_name(tab.delimiter))
-                    .show_ui(ui, |ui| {
-                        for delimiter in *b",;|\t" {
-                            ui.selectable_value(
-                                &mut tab.delimiter,
-                                delimiter,
-                                delimiter_name(delimiter),
-                            );
+        let header = theme::frame(theme::color(ui.ctx(), theme::BAR))
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| {
+                ui.set_height(theme::PANE_HEADER_HEIGHT);
+                ui.horizontal_centered(|ui| {
+                    ui.label(
+                        RichText::new(if tab.format.is_structured() {
+                            "STRUCTURE".to_owned()
+                        } else {
+                            tab.format.name().to_uppercase()
+                        })
+                        .size(10.0)
+                        .color(theme::color(ui.ctx(), theme::SECONDARY)),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if tab.format.is_structured() && theme::pill(ui, "Pretty Print").clicked() {
+                            tab.format_content();
+                        }
+                        if tab.cache.tree.is_some() {
+                            if theme::pill(ui, "Collapse").clicked() {
+                                tab.expanded.clear();
+                                tab.expanded.insert(0);
+                                tab.cache.rows_dirty = true;
+                            }
+                            if theme::pill(ui, "Expand").clicked() {
+                                if let Some(tree) = &tab.cache.tree {
+                                    tab.expanded = (0..tree.nodes.len()).collect();
+                                }
+                                tab.cache.rows_dirty = true;
+                            }
+                        }
+                        if tab.format == Format::Csv {
+                            if theme::pill(ui, "Copy").clicked()
+                                && let (Some(table), Some(selection)) =
+                                    (&tab.cache.csv, tab.selection)
+                            {
+                                ui.ctx().copy_text(formats::copy_cells(table, selection));
+                            }
+                            let previous = tab.delimiter;
+                            ui.scope(|ui| {
+                                ui.spacing_mut().interact_size.y = 18.0;
+                                ui.spacing_mut().button_padding.y = 1.0;
+                                egui::ComboBox::from_id_salt("delimiter")
+                                    .width(82.0)
+                                    .selected_text(
+                                        RichText::new(delimiter_name(tab.delimiter)).size(10.0),
+                                    )
+                                    .show_ui(ui, |ui| {
+                                        for delimiter in *b",;|\t" {
+                                            ui.selectable_value(
+                                                &mut tab.delimiter,
+                                                delimiter,
+                                                delimiter_name(delimiter),
+                                            );
+                                        }
+                                    });
+                            });
+                            if tab.delimiter != previous {
+                                tab.changed(false);
+                                tab.prepare_preview();
+                            }
                         }
                     });
-                if tab.delimiter != previous {
-                    tab.changed(false);
-                    tab.prepare_preview();
-                }
-                if ui.button("Copy").clicked()
-                    && let (Some(table), Some(selection)) = (&tab.cache.csv, tab.selection)
-                {
-                    ui.ctx().copy_text(formats::copy_cells(table, selection));
-                }
-            }
-            if tab.cache.tree.is_some() {
-                if ui.small_button("Expand").clicked() {
-                    if let Some(tree) = &tab.cache.tree {
-                        tab.expanded = (0..tree.nodes.len()).collect();
-                    }
-                    tab.cache.rows_dirty = true;
-                }
-                if ui.small_button("Collapse").clicked() {
-                    tab.expanded.clear();
-                    tab.expanded.insert(0);
-                    tab.cache.rows_dirty = true;
-                }
-            }
-        });
-        ui.separator();
+                });
+            });
+        theme::bottom_border(ui, header.response.rect);
         if let Some(error) = &tab.cache.error {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                ui.colored_label(Color32::LIGHT_RED, error);
+            });
             return;
         }
         match tab.format {
             Format::Csv => csv(ui, tab),
-            Format::Markdown => CommonMarkViewer::new().show_scrollable(
-                ("markdown", tab.id),
-                ui,
-                markdown,
-                &tab.content,
-            ),
+            Format::Markdown => {
+                egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                    CommonMarkViewer::new().show_scrollable(
+                        ("markdown", tab.id),
+                        ui,
+                        markdown,
+                        &tab.content,
+                    );
+                });
+            }
             Format::Text | Format::Sql => source(ui, tab),
-            _ => tree(ui, tab),
+            _ => {
+                egui::Frame::new()
+                    .inner_margin(12)
+                    .show(ui, |ui| tree(ui, tab));
+            }
         }
     });
 }
@@ -237,7 +270,7 @@ fn csv(ui: &mut egui::Ui, tab: &mut Tab) {
                             row.to_string()
                         },
                         FontId::monospace(13.0),
-                        Color32::GRAY,
+                        theme::color(ui.ctx(), theme::LINE_NUMBER),
                     );
                 }
                 for column in first_column..last_column {
@@ -265,10 +298,7 @@ fn csv(ui: &mut egui::Ui, tab: &mut Tab) {
                     painter.rect_filled(rect, 0.0, fill);
                     painter.line_segment(
                         [rect.right_top(), rect.right_bottom()],
-                        egui::Stroke::new(
-                            1.0_f32,
-                            ui.visuals().widgets.noninteractive.bg_stroke.color,
-                        ),
+                        egui::Stroke::new(1.0_f32, theme::color(ui.ctx(), theme::DIVIDER)),
                     );
                     painter.with_clip_rect(rect.intersect(ui.clip_rect())).text(
                         rect.min + egui::vec2(8.0, 6.0),
@@ -361,27 +391,71 @@ fn source(ui: &mut egui::Ui, tab: &Tab) {
         .id_salt(("source", tab.id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let job = highlighted(
-                ui,
-                &tab.content,
-                tab.format,
-                &tab.cache.matches,
-                tab.active_match,
-            );
-            ui.add(
-                egui::Label::new(job)
-                    .selectable(true)
-                    .wrap_mode(egui::TextWrapMode::Extend),
-            );
+            let gutter = gutter_width(&tab.content);
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            ui.add_space(12.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_exact_size(egui::vec2(gutter, 1.0), egui::Sense::hover());
+                let job = highlighted(
+                    ui,
+                    &tab.content,
+                    tab.format,
+                    &tab.cache.matches,
+                    tab.active_match,
+                );
+                let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+                let response = ui.add(
+                    egui::Label::new(galley.clone())
+                        .selectable(true)
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                );
+                paint_gutter(ui, &galley, response.rect.min, gutter);
+            });
         });
 }
 
 pub fn editor(ui: &mut egui::Ui, tab: &mut Tab) {
-    ui.horizontal(|ui| {
-        ui.strong("Editor");
-        ui.label(tab.format.name());
-    });
-    ui.separator();
+    let header = theme::frame(theme::color(ui.ctx(), theme::BAR))
+        .inner_margin(egui::Margin::symmetric(16, 0))
+        .show(ui, |ui| {
+            ui.set_height(theme::PANE_HEADER_HEIGHT);
+            ui.horizontal_centered(|ui| {
+                let (dot, _) = ui.allocate_exact_size(egui::vec2(6.0, 6.0), egui::Sense::hover());
+                ui.painter().circle_filled(
+                    dot.center(),
+                    2.5,
+                    theme::color(ui.ctx(), theme::ACCENT),
+                );
+                ui.label(
+                    RichText::new("EDITOR")
+                        .size(10.0)
+                        .color(theme::color(ui.ctx(), theme::SECONDARY)),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    egui::Frame::new()
+                        .fill(theme::color(ui.ctx(), theme::CONTROL))
+                        .stroke(egui::Stroke::new(
+                            1.0_f32,
+                            theme::color(ui.ctx(), theme::BORDER),
+                        ))
+                        .corner_radius(4)
+                        .inner_margin(egui::Margin::symmetric(7, 2))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("EDITABLE")
+                                    .size(9.0)
+                                    .color(theme::color(ui.ctx(), theme::SECONDARY)),
+                            );
+                        });
+                    ui.add_enabled_ui(false, |ui| theme::pill(ui, "Column select"))
+                        .inner
+                        .on_disabled_hover_text(
+                            "Rectangular text selection is not supported by this editor",
+                        );
+                });
+            });
+        });
+    theme::bottom_border(ui, header.response.rect);
     let editor_id = egui::Id::new(("editor", tab.id));
     let jump = tab
         .jump_to_match
@@ -401,6 +475,7 @@ pub fn editor(ui: &mut egui::Ui, tab: &mut Tab) {
     let format = tab.format;
     let matches = &tab.cache.matches;
     let active_match = tab.active_match;
+    let gutter = gutter_width(&tab.content);
     let mut layouter = |ui: &egui::Ui, text: &dyn egui::TextBuffer, _width| {
         let job = highlighted(ui, text.as_str(), format, matches, active_match);
         ui.fonts_mut(|fonts| fonts.layout_job(job))
@@ -409,30 +484,73 @@ pub fn editor(ui: &mut egui::Ui, tab: &mut Tab) {
         .id_salt(("editor_scroll", tab.id))
         .auto_shrink([false, false])
         .show(ui, |ui| {
-            let output = egui::TextEdit::multiline(&mut tab.content)
-                .id(editor_id)
-                .code_editor()
-                .font(FontId::monospace(14.0))
-                .desired_width(f32::INFINITY)
-                .desired_rows(30)
-                .layouter(&mut layouter)
-                .show(ui);
-            if jump.is_some() {
-                output.response.request_focus();
-                if let Some(range) = output.cursor_range {
-                    let rect = output
-                        .galley
-                        .pos_from_cursor(range.primary)
-                        .translate(output.galley_pos.to_vec2());
-                    ui.scroll_to_rect(rect, Some(egui::Align::Center));
+            let height = ui.available_height();
+            ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
+            ui.add_space(12.0);
+            ui.horizontal_top(|ui| {
+                ui.allocate_exact_size(egui::vec2(gutter, 1.0), egui::Sense::hover());
+                let output = egui::TextEdit::multiline(&mut tab.content)
+                    .id(editor_id)
+                    .code_editor()
+                    .font(FontId::monospace(14.0))
+                    .frame(false)
+                    .margin(0)
+                    .background_color(theme::color(ui.ctx(), theme::CANVAS))
+                    .desired_width(ui.available_width())
+                    .min_size(egui::vec2(ui.available_width(), (height - 12.0).max(0.0)))
+                    .layouter(&mut layouter)
+                    .show(ui);
+                paint_gutter(ui, &output.galley, output.galley_pos, gutter);
+                if jump.is_some() {
+                    output.response.request_focus();
+                    if let Some(range) = output.cursor_range {
+                        let rect = output
+                            .galley
+                            .pos_from_cursor(range.primary)
+                            .translate(output.galley_pos.to_vec2());
+                        ui.scroll_to_rect(rect, Some(egui::Align::Center));
+                    }
                 }
-            }
-            output.response.changed()
+                output.response.changed()
+            })
+            .inner
         })
         .inner;
     tab.jump_to_match = false;
     if changed {
         tab.changed(pasted);
+    }
+}
+
+fn gutter_width(text: &str) -> f32 {
+    let lines = text.bytes().filter(|&c| c == b'\n').count() + 1;
+    (lines.ilog10() + 1).max(2) as f32 * 8.5 + 26.0
+}
+
+fn paint_gutter(ui: &egui::Ui, galley: &egui::Galley, position: egui::Pos2, width: f32) {
+    let clip = ui.clip_rect();
+    let left = clip.left();
+    let gutter = egui::Rect::from_min_max(clip.min, egui::pos2(left + width - 8.0, clip.bottom()));
+    ui.painter()
+        .rect_filled(gutter, 0, theme::color(ui.ctx(), theme::CANVAS));
+    let painter = ui
+        .painter()
+        .with_clip_rect(gutter.intersect(ui.clip_rect()));
+    let first = galley
+        .rows
+        .partition_point(|row| position.y + row.pos.y + row.size.y < ui.clip_rect().top());
+    for (index, row) in galley.rows.iter().enumerate().skip(first) {
+        let y = position.y + row.pos.y;
+        if y > ui.clip_rect().bottom() {
+            break;
+        }
+        painter.text(
+            egui::pos2(left + width - 18.0, y + row.size.y / 2.0),
+            egui::Align2::RIGHT_CENTER,
+            (index + 1).to_string(),
+            FontId::monospace(12.0),
+            theme::color(ui.ctx(), theme::LINE_NUMBER),
+        );
     }
 }
 
@@ -451,7 +569,11 @@ fn highlighted(
             f32::INFINITY,
         )
     } else {
-        let theme = egui_extras::syntax_highlighting::CodeTheme::from_style(ui.style());
+        let theme = if ui.visuals().dark_mode {
+            egui_extras::syntax_highlighting::CodeTheme::dark(14.0)
+        } else {
+            egui_extras::syntax_highlighting::CodeTheme::light(14.0)
+        };
         egui_extras::syntax_highlighting::highlight(
             ui.ctx(),
             ui.style(),
@@ -461,6 +583,9 @@ fn highlighted(
         )
     };
     job.wrap.max_width = f32::INFINITY;
+    for section in &mut job.sections {
+        section.format.line_height = Some(theme::CODE_LINE_HEIGHT);
+    }
     if matches.is_empty() {
         return job;
     }
