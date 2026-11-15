@@ -10,18 +10,6 @@ SQL files use syntax highlighting in both the preview and editor, with text sear
 
 **Pretty Print** formats the current structured document; invalid input stays unchanged. JSONL keeps one JSON record per line, and errors identify the failing line. JSON5 and TOML formatting normalizes layout and removes comments. TOML preserves integer precision and date/time types. XML formatting preserves mixed content and `xml:space`. Markdown renders the full document, so very large Markdown files cost more memory and rendering time than the virtualized tree.
 
-## egui desktop and browser version
-
-The new Rust/egui implementation is in [`native/`](native/README.md). Its Windows executable uses no WebView2 or embedded browser, and the same Rust application builds for browsers with WebAssembly. The existing React/Tauri builds and Docker deployment remain available.
-
-```bash
-npm run build:egui:windows:linux  # Windows cross-build from WSL
-npm run package:egui:windows     # NSIS installer
-npm run build:egui:web           # WebAssembly distribution
-```
-
-See [`native/README.md`](native/README.md) for prerequisites, Windows builds, controls, verification and migration differences. The pre-migration snapshot is tagged `before-egui` (commit `4723b99`).
-
 ## Development
 
 ```bash
