@@ -86,14 +86,11 @@ test("keeps double-click editing available", async ({ page }) => {
   await expect(page.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "untitled-1.custom");
 });
 
-test("opening and dismissing the picker does not activate CSV automatically", async ({ page }) => {
+test("opening and dismissing the picker preserves automatically detected CSV", async ({ page }) => {
   await open(page, "data.csv", "name,code\nAlice,001");
   await picker(page);
   await page.getByRole("textbox", { name: "Search document" }).click();
-  await expect(page.getByLabel("Plain text preview")).toHaveText("name,code\nAlice,001");
-  await expect(page.getByRole("grid", { name: "CSV table" })).toHaveCount(0);
-  await picker(page);
-  await page.getByRole("option", { name: "CSV (.csv)", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "CSV delimiter" })).toHaveValue(",");
   await expect(page.getByRole("gridcell", { name: "B2", exact: true })).toHaveText("001");
 });
 

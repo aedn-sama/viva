@@ -4,9 +4,15 @@ Desktop and browser viewer and editor for JSON, JSON5, JSONL, XML, YAML, TOML, M
 
 Open files through the file picker or drag and drop. Save with **Ctrl+S**. The desktop app opens a native save dialog; the browser downloads the current document using its original filename. Structured documents support text search and JSONPath (XPath for XML). Markdown supports text search over rendered content, highlighted matches, and previous/next navigation, including headings, tables, task lists, and code blocks.
 
+Click a JSON or XML structure node to reveal and select its source in the editor. This also works for JSONPath and XPath results. The expand/collapse arrows keep focus in the structure panel.
+
+Fenced `mermaid` blocks in Markdown render as diagrams, including flowcharts (`flowchart TD`), sequence, class, state, ER, Gantt, pie, mindmap, timeline, Git graph, and journey diagrams. Diagram labels participate in preview search. Invalid diagrams show their source and parsing error. The bundled renderer loads on demand; diagrams update as the source changes.
+
 Plain text supports text search, highlighted matches, and previous/next navigation. Edit its source on the right and save as `.txt`. Path search and Pretty Print are hidden for plain text. Like Markdown, the plain text preview renders the full document, which costs more memory for large files than the virtualized tree.
 
 SQL files use syntax highlighting in both the preview and editor, with text search, match navigation, and `.sql` saving. Pasted SQL is detected from common statement patterns, including leading comments. Select SQL manually for incomplete statements or dialect-specific scripts that detection does not recognize. SQL uses a source preview, so path search and Pretty Print are hidden. The SQL preview renders the full document.
+
+CSV files open as tables with automatic comma, semicolon, tab, or pipe separator detection. Quoted separators and multiline cells are supported. Use the separator selector to override detection; the selection is preserved per tab and across draft recovery. If no separator can be determined, comma is used.
 
 **Pretty Print** formats the current structured document; invalid input stays unchanged. JSONL keeps one JSON record per line, and errors identify the failing line. JSON5 and TOML formatting normalizes layout and removes comments. TOML preserves integer precision and date/time types. XML formatting preserves mixed content and `xml:space`. Markdown renders the full document, so very large Markdown files cost more memory and rendering time than the virtualized tree.
 

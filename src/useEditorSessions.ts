@@ -14,6 +14,7 @@ import { sqlLanguage } from "./sql";
 import type { DocumentTab } from "./documentTabs";
 import type { Language } from "./documentFormats";
 import { record, type EditorRecoveries } from "./draftRecovery";
+import { findSourceRange, type SourceTarget } from "./sourceNavigation";
 
 type EditorSession = { state: EditorState; scrollTop: number; scrollLeft: number };
 type EditorSessionsOptions = {
@@ -219,6 +220,18 @@ export function useEditorSessions(options: EditorSessionsOptions) {
     }
   }, [tab.id, tab.content, tab.language, options.columnSelection]);
 
+  const revealSource = useCallback((target: SourceTarget) => {
+    const view = editor.current;
+    if (!view) return;
+    const range = findSourceRange(view.state.doc.toString(), target);
+    if (!range) return;
+    const id = activeId.current;
+    view.dispatch({ selection: { anchor: range.from, head: range.to }, effects: EditorView.scrollIntoView(range.from, { y: "center" }), userEvent: "select" });
+    view.requestMeasure({ read: () => null, write: () => {
+      if (editor.current === view && activeId.current === id) view.focus();
+    } });
+  }, []);
+
   const replace = useCallback((replacement: string, all: boolean) => {
     const view = editor.current;
     const query = callbacks.current.searchQuery;
@@ -264,5 +277,5 @@ export function useEditorSessions(options: EditorSessionsOptions) {
     pendingScroll.current = null;
   }, []);
 
-  return { host, capture, hasSearchMatch, replace };
+  return { host, capture, hasSearchMatch, replace, revealSource };
 }

@@ -1,7 +1,8 @@
-import { memo, useEffect, useMemo, useRef } from "react";
-import Markdown from "react-markdown";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useRef, type ComponentProps } from "react";
+import Markdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { Element, Root, Text } from "hast";
+import { MermaidDiagram } from "./MermaidDiagram";
 
 type MarkdownPreviewProps = {
   text: string;
@@ -10,11 +11,31 @@ type MarkdownPreviewProps = {
   onMatchCount: (count: number) => void;
 };
 
+const DiagramSearchContext = createContext<{ query: string; onRendered: () => void }>({ query: "", onRendered: () => undefined });
+
+function isMermaidCode(node: Element) {
+  const classes = node.properties.className;
+  return node.tagName === "code" && Array.isArray(classes) && classes.some((name) => String(name).toLowerCase() === "language-mermaid");
+}
+
+function MarkdownCodeBlock({ node, children, ...props }: ComponentProps<"pre"> & ExtraProps) {
+  const { query, onRendered } = useContext(DiagramSearchContext);
+  const code = node?.children.find((child) => child.type === "element" && isMermaidCode(child));
+  if (code?.type === "element") {
+    const source = code.children.map((child) => child.type === "text" ? child.value : "").join("");
+    return <MermaidDiagram source={source} query={query} onRendered={onRendered} />;
+  }
+  return <pre {...props}>{children}</pre>;
+}
+
+const components: Components = { pre: MarkdownCodeBlock };
+
 function highlightText(query: string) {
   return () => (tree: Root) => {
     if (!query) return;
     const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
     function visit(parent: Root | Element) {
+      if (parent.type === "element" && isMermaidCode(parent)) return;
       for (let index = 0; index < parent.children.length; index++) {
         const child = parent.children[index];
         if (child.type === "element") visit(child);
@@ -40,15 +61,16 @@ function highlightText(query: string) {
 export const MarkdownPreview = memo(function MarkdownPreview({ text, query, activeMatch, onMatchCount }: MarkdownPreviewProps) {
   const container = useRef<HTMLElement>(null);
   const previousSearch = useRef({ query, activeMatch });
-  const content = useMemo(() => <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={[highlightText(query)]}>{text}</Markdown>, [text, query]);
+  const content = useMemo(() => <Markdown components={components} remarkPlugins={[remarkGfm]} rehypePlugins={[highlightText(query)]}>{text}</Markdown>, [text, query]);
 
-  useEffect(() => {
-    const hits = container.current?.querySelectorAll<HTMLElement>("mark[data-search-hit]") ?? [];
+  const refreshMatches = useCallback(() => {
+    const hits = container.current?.querySelectorAll<HTMLElement | SVGElement>("[data-search-hit]") ?? [];
     onMatchCount(hits.length);
     hits.forEach((hit, index) => hit.classList.toggle("active-search-match", index === activeMatch));
     if (previousSearch.current.query !== query || previousSearch.current.activeMatch !== activeMatch) hits[activeMatch]?.scrollIntoView?.({ block: "center" });
     previousSearch.current = { query, activeMatch };
-  }, [text, query, activeMatch, onMatchCount]);
+  }, [query, activeMatch, onMatchCount]);
+  useEffect(refreshMatches, [text, refreshMatches]);
 
-  return <article ref={container} className="markdown-preview" aria-label="Markdown preview">{content}</article>;
+  return <DiagramSearchContext.Provider value={{ query, onRendered: refreshMatches }}><article ref={container} className="markdown-preview" aria-label="Markdown preview">{content}</article></DiagramSearchContext.Provider>;
 });

@@ -51,10 +51,18 @@ describe("document sessions", () => {
     expect(state.tabs).toHaveLength(1);
     expect(state.tabs[0]).toMatchObject({ fileName: "untitled-1.txt", isDirty: false, content: "" });
   });
-  it("never detects CSV and keeps a manually selected format on paste", () => {
+  it.each([",", ";", "|", "\t"])("opens CSV files and detects the %j delimiter", (delimiter) => {
+    const content = `name${delimiter}code\r\nAlice${delimiter}001`;
+    const state = tabsReducer(initialTabs(), { type: "open", documents: [{ fileName: "input.CSV", content }] });
+    expect(state.tabs[0]).toMatchObject({ language: "CSV", content, isDirty: false, preview: { delimiter } });
+  });
+  it("keeps CSV mode on paste without detecting CSV in plain text pastes", () => {
+    expect(pastedPatch(initialTabs().tabs[0], "a,b\n1,2", () => false)).toMatchObject({ language: "Text" });
+    const state = tabsReducer(initialTabs(), { type: "open", documents: [{ fileName: "input.csv", content: "a;b" }] });
+    expect(pastedPatch(state.tabs[0], "a;b\n1;2", () => false)).toEqual({ content: "a;b\n1;2", message: "" });
+  });
+  it("keeps a manually selected format on paste", () => {
     let state = tabsReducer(initialTabs(), { type: "open", documents: [{ fileName: "input.csv", content: "a;b" }] });
-    expect(state.tabs[0].language).toBe("Text");
-    expect(pastedPatch(state.tabs[0], "a,b\n1,2", () => false)).toMatchObject({ language: "Text" });
     state = tabsReducer(state, { type: "update", id: state.activeId, patch: { language: "CSV", manualFormat: true } });
     expect(pastedPatch(state.tabs[0], '{"value":1}', () => false)).toEqual({ content: '{"value":1}', message: "" });
   });

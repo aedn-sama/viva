@@ -49,6 +49,33 @@ export function parseCsv(text: string, delimiter: CsvDelimiter): Result<CsvTable
   return { ok: true, value: { rows, columnCount } };
 }
 
+export function detectCsvDelimiter(text: string): CsvDelimiter {
+  let detected: CsvDelimiter = ",";
+  let bestConsistency = 0;
+  let bestColumnCount = 1;
+  for (const delimiter of [",", ";", "\t", "|"] as const) {
+    const parsed = parseCsv(text, delimiter);
+    if (!parsed.ok) continue;
+    const widths = new Map<number, number>();
+    let recordCount = 0;
+    for (const row of parsed.value.rows) {
+      if (row.length === 1 && !row[0].trim()) continue;
+      recordCount++;
+      widths.set(row.length, (widths.get(row.length) ?? 0) + 1);
+    }
+    for (const [columnCount, count] of widths) {
+      if (columnCount < 2) continue;
+      const consistency = count / recordCount;
+      if (consistency > bestConsistency || (consistency === bestConsistency && columnCount > bestColumnCount)) {
+        detected = delimiter;
+        bestConsistency = consistency;
+        bestColumnCount = columnCount;
+      }
+    }
+  }
+  return detected;
+}
+
 export function selectionBounds(selection: CsvSelection) {
   return {
     top: Math.min(selection.anchor.row, selection.focus.row),

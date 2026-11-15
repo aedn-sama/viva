@@ -1,5 +1,5 @@
 import { detectPastedLanguage, fileExtensions, fileNameWithExtension, languageFor, type Language } from "./documentFormats";
-import type { CsvDelimiter, CsvSelection } from "./csv";
+import { detectCsvDelimiter, type CsvDelimiter, type CsvSelection } from "./csv";
 
 export type PreviewState = {
   scrollTop: number;
@@ -51,10 +51,10 @@ function createTab(id: number, document?: LoadedDocument, existingTabs: readonly
   const content = document?.content ?? "";
   const detected = languageFor(fileName);
   return {
-    id: document?.id ?? String(id), fileName, content, language: detected === "CSV" ? "Text" : detected,
+    id: document?.id ?? String(id), fileName, content, language: detected,
     manualFormat: false, isDirty: false, savedName: fileName, savedContent: content,
     isUntitled: !document, message: "",
-    preview: { scrollTop: 0, scrollLeft: 0, expanded: new Set(["root"]), activeRow: 0, query: "", searchMode: "Text", activeMatch: 0, delimiter: ",", selection: null },
+    preview: { scrollTop: 0, scrollLeft: 0, expanded: new Set(["root"]), activeRow: 0, query: "", searchMode: "Text", activeMatch: 0, delimiter: detected === "CSV" ? detectCsvDelimiter(content) : ",", selection: null },
   };
 }
 
@@ -67,7 +67,7 @@ function dirty(tab: DocumentTab): DocumentTab {
 }
 
 export function pastedPatch(tab: DocumentTab, content: string, isValidXml: (text: string) => boolean): TabPatch {
-  if (tab.manualFormat) return { content, message: "" };
+  if (tab.manualFormat || tab.language === "CSV") return { content, message: "" };
   const language = detectPastedLanguage(content, { isValidXml });
   const renamed = fileNameWithExtension(tab.fileName, fileExtensions[language][0]);
   return { content, language, fileName: renamed.ok ? renamed.value : tab.fileName, message: "" };

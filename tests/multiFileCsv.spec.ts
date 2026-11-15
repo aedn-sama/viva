@@ -142,14 +142,12 @@ test("validates rename, cancels with Escape and commits on blur", async ({ page 
   await expect(page.getByRole("tab", { selected: true }).getByLabel("Unsaved")).toBeVisible();
 });
 
-test("activates CSV only manually, switches delimiters, and preserves CSV mode on paste", async ({ page }, testInfo) => {
+test("detects CSV and its delimiter, allows overrides, and preserves CSV mode on paste", async ({ page }, testInfo) => {
   const text = 'name;id;note\r\nAlice;001;"a;b"\r\nBob;002;"two\nlines"\r\n';
   await open(page, [{ name: "input.csv", text }]);
-  await expect(page.getByLabel("Plain text preview")).toHaveText(text.replace(/\r/g, ""));
-  await expect(page.getByRole("grid")).toHaveCount(0);
-  await format(page, "csv");
-  // Quoted semicolon fields are invalid with the explicitly selected comma delimiter.
-  await expect(page.getByRole("combobox", { name: "CSV delimiter" })).toHaveValue(",");
+  await expect(page.getByRole("combobox", { name: "CSV delimiter" })).toHaveValue(";");
+  await expect(page.getByRole("gridcell", { name: "B2", exact: true })).toHaveText("001");
+  await page.getByRole("combobox", { name: "CSV delimiter" }).selectOption(",");
   await expect(page.locator(".parse-error")).toContainText("Invalid CSV");
   await page.getByRole("combobox", { name: "CSV delimiter" }).selectOption(";");
   await expect(page.getByRole("gridcell", { name: "B2", exact: true })).toHaveText("001");
@@ -158,6 +156,7 @@ test("activates CSV only manually, switches delimiters, and preserves CSV mode o
   await paste(page, 'value;note\n003;new');
   await expect(page.getByRole("gridcell", { name: "A2", exact: true })).toHaveText("003");
   await expect(page.getByRole("tab", { selected: true })).toHaveAttribute("aria-label", "input.csv");
+  await page.evaluate(() => { window.showSaveFilePicker = undefined; });
   const downloading = page.waitForEvent("download");
   await page.getByRole("button", { name: /^Save/ }).click();
   const download = await downloading;
@@ -165,6 +164,14 @@ test("activates CSV only manually, switches delimiters, and preserves CSV mode o
   await download.saveAs(path);
   expect(await readFile(path, "utf8")).toBe('value;note\r\n003;new');
 });
+
+for (const delimiter of [",", ";", "|", "\t"]) {
+  test(`opens CSV with automatic ${JSON.stringify(delimiter)} delimiter detection`, async ({ page }) => {
+    await open(page, [{ name: "input.csv", text: `name${delimiter}code\nAlice${delimiter}001` }]);
+    await expect(page.getByRole("combobox", { name: "CSV delimiter" })).toHaveValue(delimiter);
+    await expect(page.getByRole("gridcell", { name: "B2", exact: true })).toHaveText("001");
+  });
+}
 
 test("copies single cells, whole columns and dragged rectangles", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);

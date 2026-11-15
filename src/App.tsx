@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { escapeBareXmlAmpersands, fileAccept, fileExtensions, isSupportedFile, languageFor, parseData, prettyPrint, type Language } from "./documentFormats";
 import { pastedPatch, tabsReducer, type PreviewState, type TabPatch, type LoadedDocument } from "./documentTabs";
 import { useEditorSessions } from "./useEditorSessions";
+import type { SourceTarget } from "./sourceNavigation";
 import { useDraftRecovery } from "./useDraftRecovery";
 import type { RecoveredWorkspace } from "./draftRecovery";
 import { cancelled, droppedHandles, isFileDestination, saveBrowserFile, type BrowserFileHandle, type FileDestination } from "./fileAccess";
@@ -18,10 +19,10 @@ import "./App.css";
 const MarkdownPreview = lazy(() => import("./MarkdownPreview").then((module) => ({ default: module.MarkdownPreview })));
 const ROW_HEIGHT = 26;
 type RowType = "root" | "branch" | "string" | "number" | "boolean" | "null";
-type TreeNode = { id: string; key: string; value: string; type: Exclude<RowType, "root">; childCount: number; childAt?: (index: number) => TreeNode };
+type TreeNode = { id: string; key: string; value: string; type: Exclude<RowType, "root">; childCount: number; childAt?: (index: number) => TreeNode; source?: SourceTarget };
 type TreeRow = Omit<TreeNode, "type"> & { depth: number; type: RowType };
 type ParseResult = { root?: TreeNode; data?: unknown; xmlDocument?: Document; dataAvailable: boolean; error?: string; elapsed: number };
-type PathMatch = { key: string; value: unknown };
+type PathMatch = { key: string; value: unknown; path: (string | number)[] };
 type PathResult = { matches?: PathMatch[]; xmlNodes?: Node[]; error?: string };
 
 function FolderIcon() { return <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 6.5h6l1.7 2H20a1 1 0 0 1 1 1v8.5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7.5a1 1 0 0 1 .5-1Z" /></svg>; }
@@ -38,25 +39,27 @@ function scalarNode(key: string, value: unknown, id: string): TreeNode {
   return { id, key, value: JSON.stringify(value instanceof Date ? value.toISOString() : String(value)), type: "string", childCount: 0 };
 }
 
-function dataNode(key: string, value: unknown, id: string): TreeNode {
-  if (Array.isArray(value)) return { id, key, value: `[${value.length}]`, type: "branch", childCount: value.length, childAt: (index) => dataNode(String(index), value[index], `${id}/${index}`) };
+function dataNode(key: string, value: unknown, id: string, path?: readonly (string | number)[]): TreeNode {
+  const source: SourceTarget | undefined = path && { kind: "json", path };
+  if (Array.isArray(value)) return { id, key, value: `[${value.length}]`, type: "branch", source, childCount: value.length, childAt: (index) => dataNode(String(index), value[index], `${id}/${index}`, path && [...path, index]) };
   if (value && typeof value === "object" && !(value instanceof Date)) {
     const entries = Object.entries(value as Record<string, unknown>);
-    return { id, key, value: `{${entries.length}}`, type: "branch", childCount: entries.length, childAt: (index) => dataNode(entries[index][0], entries[index][1], `${id}/${index}`) };
+    return { id, key, value: `{${entries.length}}`, type: "branch", source, childCount: entries.length, childAt: (index) => dataNode(entries[index][0], entries[index][1], `${id}/${index}`, path && [...path, entries[index][0]]) };
   }
-  return scalarNode(key, value, id);
+  return { ...scalarNode(key, value, id), source };
 }
 
-function xmlNode(key: string, source: Element | string, id: string): TreeNode {
-  if (typeof source === "string") return scalarNode(key, source, id);
-  if (!source.attributes.length && !source.children.length && source.textContent?.trim()) return scalarNode(key, source.textContent.trim(), id);
-  const children: Array<{ key: string; value: Element | string }> = [];
-  for (const attribute of Array.from(source.attributes)) children.push({ key: `@${attribute.name}`, value: attribute.value });
-  for (const child of Array.from(source.childNodes)) {
-    if (child.nodeType === Node.ELEMENT_NODE) children.push({ key: (child as Element).tagName, value: child as Element });
-    if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) children.push({ key: "#text", value: child.textContent.trim() });
+function xmlNode(key: string, node: Node, id: string): TreeNode {
+  const source: SourceTarget = { kind: "xml", node };
+  if (!(node instanceof Element)) return { ...scalarNode(key, node.nodeType === Node.TEXT_NODE ? node.textContent?.trim() : node.nodeValue, id), source };
+  if (!node.attributes.length && !node.children.length && node.textContent?.trim()) return { ...scalarNode(key, node.textContent.trim(), id), source };
+  const children: Array<{ key: string; node: Node }> = [];
+  for (const attribute of Array.from(node.attributes)) children.push({ key: `@${attribute.name}`, node: attribute });
+  for (const child of Array.from(node.childNodes)) {
+    if (child instanceof Element) children.push({ key: child.tagName, node: child });
+    if (child.nodeType === Node.TEXT_NODE && child.textContent?.trim()) children.push({ key: "#text", node: child });
   }
-  return { id, key, value: `{${children.length}}`, type: "branch", childCount: children.length, childAt: (index) => xmlNode(children[index].key, children[index].value, `${id}/${index}`) };
+  return { id, key, value: `{${children.length}}`, type: "branch", source, childCount: children.length, childAt: (index) => xmlNode(children[index].key, children[index].node, `${id}/${index}`) };
 }
 
 function parseDocument(documentText: string, language: Language): ParseResult {
@@ -72,13 +75,13 @@ function parseDocument(documentText: string, language: Language): ParseResult {
     }
     const result = parseData(documentText, language);
     if (!result.ok) return { dataAvailable: false, error: result.error, elapsed: performance.now() - start };
-    return { root: dataNode("root", result.value, "root"), data: result.value, dataAvailable: true, elapsed: performance.now() - start };
+    return { root: dataNode("root", result.value, "root", language === "JSON" ? [] : undefined), data: result.value, dataAvailable: true, elapsed: performance.now() - start };
   } catch (error) { return { dataAvailable: false, error: error instanceof Error ? error.message : "Unable to parse document", elapsed: performance.now() - start }; }
 }
 
 function jsonPath(data: unknown, path: string): PathResult {
   if (!path.startsWith("$")) return { error: "JSONPath must start with $" };
-  let matches: PathMatch[] = [{ key: "root", value: data }];
+  let matches: PathMatch[] = [{ key: "root", value: data, path: [] }];
   let cursor = 1;
   while (cursor < path.length) {
     let key: string;
@@ -87,16 +90,18 @@ function jsonPath(data: unknown, path: string): PathResult {
       if (!match) return { error: `Expected a property at character ${cursor + 2}` };
       key = match[0];
       const descendants: PathMatch[] = [];
-      const pending = matches.map((match) => match.value);
+      const pending = [...matches];
       const visited = new WeakSet<object>();
       while (pending.length) {
-        const value = pending.pop();
-        if (!value || typeof value !== "object") continue;
+        const current = pending.pop();
+        const value = current?.value;
+        if (!current || !value || typeof value !== "object") continue;
         if (visited.has(value)) continue;
         visited.add(value);
         for (const [childKey, childValue] of Object.entries(value)) {
-          if (childKey === key) descendants.push({ key, value: childValue });
-          if (childValue && typeof childValue === "object") pending.push(childValue);
+          const child = { key: childKey, value: childValue, path: [...current.path, Array.isArray(value) ? Number(childKey) : childKey] };
+          if (childKey === key) descendants.push(child);
+          if (childValue && typeof childValue === "object") pending.push(child);
         }
       }
       matches = descendants;
@@ -119,18 +124,24 @@ function jsonPath(data: unknown, path: string): PathResult {
       cursor = close + 1;
     } else return { error: `Unexpected character ${path[cursor]}` };
     matches = matches.flatMap((match) => {
-      if (Array.isArray(match.value) && /^\d+$/.test(key)) return Number(key) in match.value ? [{ key, value: match.value[Number(key)] }] : [];
-      if (match.value && typeof match.value === "object" && key in match.value) return [{ key, value: (match.value as Record<string, unknown>)[key] }];
+      if (Array.isArray(match.value) && /^\d+$/.test(key)) return Number(key) in match.value ? [{ key, value: match.value[Number(key)], path: [...match.path, Number(key)] }] : [];
+      if (match.value && typeof match.value === "object" && key in match.value) return [{ key, value: (match.value as Record<string, unknown>)[key], path: [...match.path, key] }];
       return [];
     });
   }
   return { matches };
 }
 
+function dataMatchesNode(matches: PathMatch[], language: Language): TreeNode {
+  if (matches.length === 1) return dataNode(matches[0].key, matches[0].value, "root", language === "JSON" ? matches[0].path : undefined);
+  return { id: "root", key: "matches", value: `[${matches.length}]`, type: "branch", childCount: matches.length,
+    childAt: (index) => dataNode(String(index), matches[index].value, `root/${index}`, language === "JSON" ? matches[index].path : undefined) };
+}
+
 function xmlResultNode(node: Node, id: string): TreeNode {
-  if (node.nodeType === Node.ELEMENT_NODE) return xmlNode((node as Element).tagName, node as Element, id);
-  if (node.nodeType === Node.ATTRIBUTE_NODE) return scalarNode(`@${node.nodeName}`, node.nodeValue, id);
-  return scalarNode(node.nodeName === "#text" ? "#text" : node.nodeName, node.nodeValue, id);
+  if (node instanceof Element) return xmlNode(node.tagName, node, id);
+  if (node.nodeType === Node.ATTRIBUTE_NODE) return xmlNode(`@${node.nodeName}`, node, id);
+  return { ...scalarNode(node.nodeName, node.nodeValue, id), source: { kind: "xml", node } };
 }
 
 function xmlPath(document: Document, path: string): PathResult {
@@ -297,7 +308,7 @@ function Workspace({ recovery, workspace, pendingDrops }: WorkspaceProps) {
 
   const pathName = language === "XML" ? "XPath" : "JSONPath";
   const pathResult = effectiveSearchMode === "JSONPath" && query ? language === "XML" ? parsed.xmlDocument ? xmlPath(parsed.xmlDocument, query) : { error: "XPath is unavailable while XML is invalid" } : parsed.dataAvailable ? jsonPath(parsed.data, query) : { error: "JSONPath is unavailable while the document is invalid" } : undefined;
-  const pathRoot = pathResult?.matches ? pathResult.matches.length === 1 ? dataNode(pathResult.matches[0].key, pathResult.matches[0].value, "root") : dataNode("matches", pathResult.matches.map((match) => match.value), "root") : undefined;
+  const pathRoot = pathResult?.matches ? dataMatchesNode(pathResult.matches, language) : undefined;
   const xmlPathRoot = pathResult?.xmlNodes ? xmlMatchesNode(pathResult.xmlNodes) : undefined;
   const pathMatchCount = pathResult?.matches?.length ?? pathResult?.xmlNodes?.length;
   const displayRoot = isTextPreview ? undefined : pathResult ? pathRoot || xmlPathRoot : parsed.root;
@@ -507,7 +518,7 @@ function Workspace({ recovery, workspace, pendingDrops }: WorkspaceProps) {
   const csvRows = csv?.ok ? csv.value.rows.length : 0;
 
   return <main className={`app-shell ${draggingFile ? "is-dropping" : ""}`} onDragOver={(event) => event.preventDefault()} onDragEnter={(event) => { if (Array.from(event.dataTransfer.types).includes("Files")) setDraggingFile(true); }} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDraggingFile(false); }} onDrop={dropFile}>
-    <header className="topbar"><div className="brand"><span className="brand-mark">{`{}`}</span><strong>viewMosch</strong></div><div className="file-actions"><button className="open-button" onClick={() => void chooseFiles()}><FolderIcon />Open <span>file</span></button><button className="open-button" onClick={() => void saveFile()}><SaveIcon />Save <kbd>Ctrl+S</kbd></button></div><input ref={fileInput} className="file-input" type="file" accept={fileAccept} multiple onChange={openFile} /></header>
+    <header className="topbar"><div className="brand"><img className="brand-mark" src={`${import.meta.env.BASE_URL}viewMosch.svg`} alt="" /><strong>viewMosch</strong></div><div className="file-actions"><button className="open-button" onClick={() => void chooseFiles()}><FolderIcon />Open <span>file</span></button><button className="open-button" onClick={() => void saveFile()}><SaveIcon />Save <kbd>Ctrl+S</kbd></button></div><input ref={fileInput} className="file-input" type="file" accept={fileAccept} multiple onChange={openFile} /></header>
     <section className="toolbar" aria-label="Search">
       <div className="search-box" style={{ position: "relative" }} onKeyDown={(event) => { if (event.key === "Escape") setShowReplace(false); }}><button className="nav-button" aria-label="Toggle replace" title="Replace" aria-expanded={showReplace && effectiveSearchMode === "Text"} aria-controls="replace-controls" onClick={() => {
         const next = !showReplace || effectiveSearchMode !== "Text";
@@ -535,7 +546,11 @@ function Workspace({ recovery, workspace, pendingDrops }: WorkspaceProps) {
       {isCsv ? displayError ? <div className="parse-error">{displayError}</div> : csv?.ok && <CsvPreview key={tab.id} table={csv.value} selection={preview.selection} onSelection={(selection) => updatePreview({ selection })} container={treeScroll} scrollTop={scrollTop} scrollLeft={scrollLeft} height={viewport.height} width={viewport.width} query={query} activeMatch={activePreviewMatch} onMatchCount={setPreviewMatchCount} onMessage={setSaveMessage} /> : isPlainText || isSql ? <PlainTextPreview key={tab.id} language={isSql ? "SQL" : "Text"} text={documentText} query={query} activeMatch={activePreviewMatch} onMatchCount={setPreviewMatchCount} /> : isMarkdown ? <Suspense fallback={<div className="markdown-preview">Loading</div>}><MarkdownPreview key={tab.id} text={documentText} query={query} activeMatch={activePreviewMatch} onMatchCount={setPreviewMatchCount} /></Suspense> : displayError ? <div className="parse-error">{displayError}</div> : <div className="tree-canvas" style={{ height: totalRows * ROW_HEIGHT }}><div className="tree-rows" style={{ transform: `translateY(${start * ROW_HEIGHT}px)` }}>{displayRoot && Array.from({ length: end - start }, (_, offset) => {
         const row = rowAt(displayRoot, start + offset, 0, expanded); const open = expanded.has(row.id);
         const rowIndex = start + offset;
-        return <div className={`tree-row ${row.type} ${matches(row) ? "match" : ""} ${rowIndex === activeRow ? "active" : ""}`} style={{ paddingLeft: 16 + row.depth * 24 }} key={row.id} onClick={() => { activateRow(rowIndex); toggle(row); }}><span className="indent-guide" style={{ left: 14 + row.depth * 24 }} />{row.childAt ? <button className="chevron" onClick={(event) => { event.stopPropagation(); activateRow(rowIndex); toggle(row); }} aria-label={`Toggle ${row.key}`}>{open ? "⌄" : "›"}</button> : <span className="leaf-dot" />}<span className="node-key">{row.key}</span>{row.key !== "root" && <span className="colon">:</span>}{row.value && <span className={`node-value ${row.type}`}>{row.value}</span>}<span className="row-actions"><button onClick={(event) => { event.stopPropagation(); navigator.clipboard.writeText(row.value ? `"${row.key}": ${row.value}` : row.key).catch(() => undefined); }} aria-label="Copy row"><CopyIcon /></button><button onClick={(event) => event.stopPropagation()} aria-label="Copy deep link"><LinkIcon /></button></span></div>;
+        return <div className={`tree-row ${row.type} ${matches(row) ? "match" : ""} ${rowIndex === activeRow ? "active" : ""}`} style={{ paddingLeft: 16 + row.depth * 24 }} key={row.id} onClick={() => {
+          activateRow(rowIndex);
+          toggle(row);
+          if (row.source) { setShowEditor(true); editorSession.revealSource(row.source); }
+        }}><span className="indent-guide" style={{ left: 14 + row.depth * 24 }} />{row.childAt ? <button className="chevron" onClick={(event) => { event.stopPropagation(); activateRow(rowIndex); toggle(row); }} aria-label={`Toggle ${row.key}`}>{open ? "⌄" : "›"}</button> : <span className="leaf-dot" />}<span className="node-key">{row.key}</span>{row.key !== "root" && <span className="colon">:</span>}{row.value && <span className={`node-value ${row.type}`}>{row.value}</span>}<span className="row-actions"><button onClick={(event) => { event.stopPropagation(); navigator.clipboard.writeText(row.value ? `"${row.key}": ${row.value}` : row.key).catch(() => undefined); }} aria-label="Copy row"><CopyIcon /></button><button onClick={(event) => event.stopPropagation()} aria-label="Copy deep link"><LinkIcon /></button></span></div>;
       })}</div></div>}</div></aside>
       <section className="editor-panel"><div className="editor-header"><div><span className="editor-dot" /><span>EDITOR</span></div><div className="editor-actions"><button aria-label="Column selection" aria-pressed={columnSelection} title="Column selection (Alt+drag)" style={columnSelection ? { borderColor: "#53afc3", background: "#14272d" } : undefined} onClick={() => setColumnSelection((enabled) => !enabled)}>Column select</button>{!isTextPreview && <button onClick={formatDocument}>Pretty Print</button>}<span className="editor-state">EDITABLE</span></div></div><div className="code-editor" ref={editorSession.host} /></section></section>
     <footer className="statusbar"><span>{fileName}</span><i /><span>{fileSize}</span><i /><span>{isCsv ? `${csvRows} rows` : isSql ? "SQL" : isPlainText ? "Text" : isMarkdown ? "Markdown" : `${totalRows} visible rows`}</span>{!isTextPreview && <><i /><span>parsed {Math.round(parsed.elapsed)}ms</span></>}<span className="status-spacer" /><span>{isCsv || isTextPreview ? "" : `${end - start} rendered`}</span><i className="live" /><span role="status" title={recovery.error || saveMessage}>{recovery.error || (displayError ? "invalid" : saveMessage || "ready")}</span></footer>
