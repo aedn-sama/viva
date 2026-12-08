@@ -1,6 +1,6 @@
 {
   "productName": "viewMosch",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "identifier": "com.viewmosch.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

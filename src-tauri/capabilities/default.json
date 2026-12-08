@@ -1,1 +1,1 @@
-{"identifier":"main","windows":["main"],"permissions":["core:default","dialog:allow-open","dialog:allow-save","dialog:allow-ask","core:window:allow-close"]}
+{"identifier":"main","windows":["main"],"permissions":["core:default","dialog:allow-open","dialog:allow-save","dialog:allow-message","core:window:allow-destroy"]}

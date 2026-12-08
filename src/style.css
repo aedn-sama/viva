@@ -76,7 +76,7 @@ input::placeholder { color: var(--muted) }
 .cm-editor .cm-selectionBackground, .cm-editor.cm-focused .cm-selectionBackground { background: #315a56 }
 .cm-editor .cm-cursor { border-left-color: var(--accent) }
 .cm-editor.cm-focused { outline: none }
-.ͼ6{color:#c678dd}.ͼ7{color:#e06c75}.ͼ8{color:#61afef}.ͼ9{color:#d19a66}.ͼa{color:#abb2bf}.ͼb{color:#e5c07b}.ͼc{color:#56b6c2}.ͼd{color:#8992a4}.ͼe{font-weight:bold}.ͼf{font-style:italic}.ͼg{text-decoration:line-through}.ͼh{color:#8992a4;text-decoration:underline}.ͼi{font-weight:bold;color:#e06c75}.ͼj{color:#d19a66}.ͼk{color:#98c379}.ͼl{color:#fff}
+.cm-content .vm-token-6{color:#c678dd}.cm-content .vm-token-7{color:#e06c75}.cm-content .vm-token-8{color:#61afef}.cm-content .vm-token-9{color:#d19a66}.cm-content .vm-token-a{color:#abb2bf;text-decoration:none}.cm-content .vm-token-b{color:#e5c07b}.cm-content .vm-token-c{color:#56b6c2}.cm-content .vm-token-d{color:#8992a4}.cm-content .vm-token-e{font-weight:bold}.cm-content .vm-token-f{font-style:italic}.cm-content .vm-token-g{text-decoration:line-through}.cm-content .vm-token-h{color:#8992a4;text-decoration:underline}.cm-content .vm-token-i{font-weight:bold;color:#e06c75}.cm-content .vm-token-j{color:#d19a66}.cm-content .vm-token-k{color:#98c379}.cm-content .vm-token-l{color:#fff}
 .row-canvas { position: relative; min-width: 100% }
 .tree-row, .diff-row { position: absolute; inset: 0 0 auto; height: 28px; contain: layout style paint; display: flex; align-items: center; overflow: hidden }
 .tree-row { gap: 8px; padding-inline: calc(8px + var(--depth) * 16px) 8px; font: 12px var(--mono); white-space: nowrap; border-bottom: 1px solid #24292c; cursor: default }
@@ -159,3 +159,9 @@ input::placeholder { color: var(--muted) }
 .format-option.current-format { color: var(--accent) }
 .format-option:hover, .format-option[aria-selected=true] { background: var(--accent-bg); box-shadow: inset 2px 0 var(--accent) }
 .format-empty { margin: 0; padding: 5px 7px }
+
+
+.close-dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 14px; max-width: calc(100vw - 24px) }
+.close-dialog::backdrop { background: #0008 }
+.close-dialog p { margin: 0 0 12px }
+.close-actions { display: flex; justify-content: flex-end; gap: 6px }

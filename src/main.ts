@@ -176,7 +176,14 @@ let formatTab: Doc | undefined;
 let suggestions = formatOptions;
 let highlightedFormat = 0;
 
-app.append(top, tabStrip, panes, footer, context, formatPicker);
+const closeDialog = node('dialog', 'close-dialog');
+closeDialog.setAttribute('aria-label', 'Close viewMosch');
+const closeActions = node('div', 'close-actions');
+const keepOpen = action('Cancel', () => closeDialog.close('cancel'));
+closeActions.append(keepOpen, action('Discard and close', () => closeDialog.close('discard')));
+closeDialog.append(node('p', '', 'Discard unsaved changes and close viewMosch?'), closeActions);
+
+app.append(top, tabStrip, panes, footer, context, formatPicker, closeDialog);
 
 const tabs = new Map<number, Tab>();
 let active: Tab | undefined;
@@ -971,14 +978,27 @@ if ("__TAURI_INTERNALS__" in window) {
         run(() => loadPaths(paths));
       }
     });
-    await getCurrentWindow().onCloseRequested(event => {
-      if (closing || !Array.from(tabs.values()).some(dirty)) return;
-      event.preventDefault();
-      run(async () => {
-        if (!await ask('Discard unsaved changes and close viewMosch?', { title: 'Close viewMosch', kind: 'warning' })) return;
-        closing = true;
-        await getCurrentWindow().close();
-      });
+    await getCurrentWindow().onCloseRequested(async event => {
+      if (closing) {
+        event.preventDefault();
+        return;
+      }
+      if (!Array.from(tabs.values()).some(dirty)) return;
+      closing = true;
+      try {
+        const discard = await new Promise<boolean>(resolve => {
+          closeDialog.returnValue = '';
+          closeDialog.addEventListener('close', () => resolve(closeDialog.returnValue === 'discard'), { once: true });
+          closeDialog.showModal();
+          keepOpen.focus();
+        });
+        if (!discard) event.preventDefault();
+      } catch (error) {
+        event.preventDefault();
+        status(String(error), true);
+      } finally {
+        closing = false;
+      }
     });
   });
 }

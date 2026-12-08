@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 
 const temp = await mkdtemp(join(tmpdir(), 'viewmosch-cdp-'));
 const server = createServer().listen(0, '127.0.0.1');
@@ -21,8 +22,16 @@ const app = spawn(binary, [], {
   stdio: 'ignore',
 });
 const finished = once(app, 'exit');
+const powershell = script => execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeout: 15000 });
+const requestClose = () => powershell(`
+  if (-not [Diagnostics.Process]::GetProcessById(${app.pid}).CloseMainWindow()) { exit 1 }
+`);
+const waitForExit = async () => {
+  const code = await Promise.race([finished.then(([code]) => code), delay(6000, 'timeout', { ref: false })]);
+  assert.equal(code, 0, 'The main window must close and the application must exit');
+};
 let socket;
-try {
+smoke: try {
   let target;
   for (let attempt = 0; attempt < 120 && !target; attempt++) {
     try {
@@ -82,8 +91,24 @@ try {
 
   await send('Runtime.enable');
   await waitFor('startup', `${status} === 'ready'`);
+  if (process.env.VIEWMOSCH_TEST_CLEAN_CLOSE === '1') {
+    requestClose();
+    await waitForExit();
+    console.log('The Windows close button exits a clean workspace');
+    break smoke;
+  }
   await input('{"first":{"label":"café 😀"},"second":[3,4]}');
   await waitFor('JSON detection', `${tabs}.textContent.includes('.json') && !!document.querySelector('.tree-row:nth-child(3)')`);
+  const punctuation = await evaluate(`[...document.querySelectorAll('.cm-content span')]
+    .filter(span => span.textContent === ':' || span.textContent === ',')
+    .map(span => ({
+      text: span.textContent,
+      classes: span.className,
+      decoration: getComputedStyle(span).textDecorationLine,
+    }))`);
+  assert(punctuation.some(token => token.text === ':'));
+  assert(punctuation.some(token => token.text === ','));
+  assert(punctuation.every(token => token.decoration === 'none'), JSON.stringify(punctuation));
   await key('ArrowDown');
   await key('ArrowRight');
   await waitFor('tree expansion', `document.querySelector('.viewer-host').textContent.includes('label')`);
@@ -136,8 +161,11 @@ try {
   await waitFor('CSV delimiter override', `document.querySelector('.csv-cell')?.textContent === 'Name;Value;Notes'`);
   console.log('CSV delimiter detection, multiline fields, selection and override');
 
-  await load('# Dashboard\n\n| Key | Value |\n| --- | --- |\n| one | two |\n\n```mermaid\nflowchart LR\nA-->B\n```');
+  await load('# Dashboard\n\n~~deleted text~~\n\n| Key | Value |\n| --- | --- |\n| one | two |\n\n```mermaid\nflowchart LR\nA-->B\n```');
   await waitFor('Markdown table and Mermaid SVG', `!!document.querySelector('.markdown-preview table') && !!document.querySelector('.mermaid-diagram svg')`, 15000);
+  assert(await evaluate(`[...document.querySelectorAll('.cm-content span')]
+    .some(span => span.textContent.includes('deleted text') && getComputedStyle(span).textDecorationLine === 'line-through')`));
+  console.log('JSON punctuation is undecorated and Markdown strikethrough renders');
   console.log('Markdown table and lazy Mermaid');
   const source = '<!doctype html><meta charset="utf-8"><style>@media print{ @page{margin:14mm} }</style><h1>viewMosch print verification</h1>';
   const pdfPath = join(temp, 'verification.pdf');
@@ -225,6 +253,16 @@ try {
   console.log('Comparison context menu, diff tab and next change');
 
   assert.deepEqual(errors, []);
+  assert(await evaluate(`!!document.querySelector('.tab .unsaved')`));
+  requestClose();
+  await waitFor('Unsaved close confirmation', `!!document.querySelector('.close-dialog[open]')`);
+  await click('.close-dialog [aria-label="Cancel"]');
+  await waitFor('Cancel leaves the workspace open', `!document.querySelector('.close-dialog[open]')`);
+  requestClose();
+  await waitFor('Repeated close confirmation', `!!document.querySelector('.close-dialog[open]')`);
+  await click('.close-dialog [aria-label="Discard and close"]');
+  await waitForExit();
+  console.log('The Windows close button respects Cancel and exits after confirming discard');
 } finally {
   socket?.close();
   app.kill();
