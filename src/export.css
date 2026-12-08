@@ -1,0 +1,54 @@
+    .document-export-page{margin:0;background:var(--export-background, #fff)}
+    .document-export{max-width:72rem;margin:0 auto;padding:1.5rem;background:var(--export-background, #fff);color:var(--export-text, #20252b);font:1rem/1.55 system-ui,sans-serif;overflow-wrap:anywhere}
+    .document-export .markdown-preview,.document-export .plain-text-preview{margin:0;padding:0;color:inherit;font-size:inherit}
+    .document-export .markdown-preview h1,.document-export .markdown-preview h2,.document-export .markdown-preview h3,.document-export .markdown-preview h4,.document-export .markdown-preview h5,.document-export .markdown-preview h6{color:inherit;line-height:1.25;break-after:avoid}
+    .document-export .markdown-preview>:first-child{margin-top:0}
+    .document-export a{color:var(--export-link, #075985)}
+    .document-export blockquote{margin-left:0;padding-left:1rem;color:var(--export-quote, #4b5563);border-left:3px solid var(--export-quote-border, #9ca3af)}
+    .document-export pre,.document-export code,.document-export .plain-text-preview{font:.9rem/1.5 ui-monospace,monospace}
+    .document-export code,.document-export pre{padding:.1em .3em;background:var(--export-inline-code, #f3f4f6);border-radius:.25rem}
+    .document-export .plain-text-preview,.document-export .markdown-preview pre,.document-export pre{padding:.75rem;border:1px solid var(--export-border, #d1d5db);background:var(--export-code-block, #f3f4f6);white-space:pre-wrap;overflow:visible;tab-size:4}
+    .document-export pre code{padding:0;background:transparent}
+    .document-export .plain-text-preview:has(.text-line>span){color:#d4d8df;background:#151921;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .document-export .text-line{display:inline}
+    .document-export .text-line:before{content:none}
+    .document-export .markdown-preview table,.document-export table{display:table;width:100%;max-width:none;border-collapse:collapse}
+    .document-export th,.document-export td,.document-export .markdown-preview th,.document-export .markdown-preview td{padding:.35rem .65rem;border:1px solid var(--export-border, #cbd5e1);text-align:start}
+    .document-export th,.document-export .markdown-preview th{background:var(--export-table-header, #eef2f6)}
+    .document-export .export-csv td{white-space:pre-wrap}
+    .document-export img{max-width:100%;height:auto}
+    .document-export .mermaid-diagram{margin:1em 0;overflow:visible}
+    .document-export .mermaid-diagram svg{display:block;max-width:100%;height:auto;margin:0 auto;background:#151921;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+    .document-export .diagram-error{color:var(--export-error, #9b1c1c);white-space:pre-wrap}
+    @media screen{
+      :root:has(>.document-export-page){color-scheme:dark}
+      .document-export-page{--export-background: #08090b;--export-text: #d4d8df;--export-link: #67d1e8;--export-quote: #9baab5;--export-quote-border: #46606b;--export-inline-code: #1b212a;--export-code-block: #10141b;--export-border: #303640;--export-table-header: #171d26;--export-error: #f09a9a;box-sizing:border-box;min-height:100vh;padding:clamp(.75rem,4vw,3.5rem) clamp(.75rem,4vw,2.5rem);background-image:radial-gradient(ellipse 62rem 36rem at top,#24333d 0%,transparent 78%),radial-gradient(circle,#a4b9c31a 1px,transparent 1px);background-size:auto,24px 24px}
+      .document-export-page>.document-export{box-sizing:border-box;padding:clamp(1.15rem,5vw,3.75rem);border:1px solid #303a45;border-radius:clamp(1rem,2.5vw,1.5rem);background-image:linear-gradient(155deg,#171d25,#11151c 55%,#0e1218);box-shadow:inset 0 1px #ffffff0c,0 1.25rem 4rem #0009}
+      .document-export-page>.document-export:has(>.markdown-preview){max-width:60rem}
+      .document-export-page .markdown-preview{line-height:1.7}
+      .document-export-page .markdown-preview h1{margin-bottom:.5em;font:600 clamp(2rem,5vw,3.25rem)/1.12 ui-serif,Georgia,serif;letter-spacing:-.035em}
+      .document-export-page .markdown-preview h2{margin-top:1.65em;font-size:clamp(1.3rem,3vw,1.6rem);letter-spacing:-.018em}
+      .document-export-page .markdown-preview h3{margin-top:1.5em}
+      .document-export-page .markdown-preview blockquote{margin-inline-end:0;padding:.25rem 1rem;border-radius:0 .7rem .7rem 0;background:#19242c}
+      .document-export-page .markdown-preview hr{margin:2rem 0;border:0;border-top:1px solid var(--export-border)}
+      .document-export-page .document-export :is(pre,.mermaid-diagram:has(svg)){padding:clamp(.8rem,3vw,1.5rem);border:1px solid #354353;border-radius:.875rem;background:var(--export-code-block);box-shadow:inset 0 0 0 3px #090d13,inset 0 0 0 4px #232d38,0 .5rem 1.25rem #0004}
+      .document-export-page .mermaid-diagram>div{overflow-x:auto;scrollbar-width:thin}
+      .document-export-page .mermaid-diagram svg{width:max(100%,32rem);background:transparent}
+      .document-export-page .document-export table{overflow:hidden;border:1px solid var(--export-border);border-radius:.875rem;border-collapse:separate;border-spacing:0;background:#11161e}
+      .document-export-page .document-export :is(th,td){padding:.5rem .7rem;border-width:0 1px 1px 0}
+      .document-export-page .document-export tr>:last-child{border-right-width:0}
+      .document-export-page .document-export tbody tr:last-child>*{border-bottom-width:0}
+      .document-export-page .document-export tbody tr:nth-child(2n){background:#ffffff04}
+      .document-export-page .markdown-preview input[type=checkbox]{accent-color:var(--export-link)}
+      .document-export-page .markdown-preview img{border-radius:.65rem}
+      .document-export-print{display:none}
+    }
+    @media print{
+      @page{margin:14mm;@top-left{content:""}@top-center{content:""}@top-right{content:""}@bottom-left{content:""}@bottom-center{content:""}@bottom-right{content:""}}
+      html:has(body>.document-export-print),body:has(>.document-export-print){background:#fff;height:auto;overflow:visible}
+      body:has(>.document-export-print)>:not(.document-export-print){display:none!important}
+      .document-export,.document-export .markdown-preview{max-width:none;padding:0}
+      .document-export tr,.document-export img,.document-export .mermaid-diagram:has(svg){break-inside:avoid}
+      .document-export .mermaid-diagram svg{max-height:245mm}
+    }
+    .ͼ6{color:#c678dd}.ͼ7{color:#e06c75}.ͼ8{color:#61afef}.ͼ9{color:#d19a66}.ͼa{color:#abb2bf}.ͼb{color:#e5c07b}.ͼc{color:#56b6c2}.ͼd{color:#7d8799}.ͼe{font-weight:bold}.ͼf{font-style:italic}.ͼg{text-decoration:line-through}.ͼh{color:#7d8799;text-decoration:underline}.ͼi{font-weight:bold;color:#e06c75}.ͼj{color:#d19a66}.ͼk{color:#98c379}.ͼl{color:#ffffff}

@@ -1,0 +1,16 @@
+{
+  "productName": "viewMosch",
+  "version": "0.2.1",
+  "identifier": "com.viewmosch.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{"label":"main","title":"viewMosch","width":1300,"height":850,"minWidth":650,"minHeight":450}],
+    "security": {"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'none'"}
+  },
+  "bundle": {"active":true,"targets":["nsis"],"icon":["icons/icon.ico"]}
+}

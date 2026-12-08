@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+
+const temp = await mkdtemp(join(tmpdir(), 'viewmosch-cdp-'));
+const server = createServer().listen(0, '127.0.0.1');
+await once(server, 'listening');
+const { port } = server.address();
+await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+const binary = resolve(process.argv[2] ?? 'src-tauri/target/release/view-mosch.exe');
+const app = spawn(binary, [], {
+  env: {
+    ...process.env,
+    WEBVIEW2_USER_DATA_FOLDER: join(temp, 'profile'),
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+  },
+  stdio: 'ignore',
+});
+const finished = once(app, 'exit');
+let socket;
+try {
+  let target;
+  for (let attempt = 0; attempt < 120 && !target; attempt++) {
+    try {
+      const tabs = await fetch(`http://127.0.0.1:${port}/json/list`).then(r => r.json());
+      target = tabs.find(tab => tab.url.includes('tauri.localhost'));
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+    }
+    if (!target) await new Promise(resolve => setTimeout(resolve, 125));
+  }
+  assert(target?.webSocketDebuggerUrl, 'viewMosch WebView2 did not start');
+  socket = new WebSocket(target.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = reject;
+  });
+
+  const pending = new Map();
+  let id = 0;
+  const errors = [];
+  socket.onmessage = ({ data }) => {
+    const message = JSON.parse(data);
+    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description);
+    if (message.id) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) reject(message.error);
+      else resolve(message.result);
+    }
+  };
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    pending.set(++id, { resolve, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const reply = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+    if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description ?? reply.exceptionDetails.text);
+    return reply.result.value;
+  };
+  const waitFor = async (label, condition, milliseconds = 6000) => {
+    const cutoff = Date.now() + milliseconds;
+    while (Date.now() < cutoff) {
+      if (await evaluate(condition)) return;
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error(label + ': ' + JSON.stringify(await evaluate(`[document.querySelector('.status')?.textContent, document.querySelector('.viewer-host')?.textContent.slice(0,500)]`)));
+  };
+  const input = text => send('Input.insertText', { text });
+  const el = selector => `document.querySelector(${JSON.stringify(selector)})`;
+  const click = selector => evaluate(`${el(selector)}.click()`);
+  const key = (key, selector = '.viewer-host') => evaluate(`${el(selector)}.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(key)}, bubbles: true }))`);
+  const update = (selector, value, event = 'input') => evaluate(`{ const field = ${el(selector)}; field.value = ${JSON.stringify(value)}; field.dispatchEvent(new Event(${JSON.stringify(event)}, {bubbles:true})); }`);
+  const status = `document.querySelector('.status-state')?.textContent`;
+  const tabs = `document.querySelector('.tab.active')`;
+  const add = () => click('.add-tab');
+  const load = async text => { await add(); await input(text); };
+
+  await send('Runtime.enable');
+  await waitFor('startup', `${status} === 'ready'`);
+  await input('{"first":{"label":"café 😀"},"second":[3,4]}');
+  await waitFor('JSON detection', `${tabs}.textContent.includes('.json') && !!document.querySelector('.tree-row:nth-child(3)')`);
+  await key('ArrowDown');
+  await key('ArrowRight');
+  await waitFor('tree expansion', `document.querySelector('.viewer-host').textContent.includes('label')`);
+  await update('[aria-label="Search mode"]', 'JSONPath', 'change');
+  await update('[aria-label="Search document"]', '$.first.label');
+  await waitFor('JSONPath', `document.querySelector('.match-count').value === '1 / 1'`);
+  await update('[aria-label="Search mode"]', 'Text', 'change');
+  await update('[aria-label="Search document"]', 'café 😀');
+  await waitFor('UTF-16 text search', `document.querySelector('.match-count').value === '1 / 1'`);
+  await click('[aria-label="Toggle replace"]');
+  await update('[aria-label="Replace with"]', 'updated');
+  await click('[aria-label="Replace all"]');
+  await waitFor('replace and incremental reparse', `document.querySelector('.cm-content').textContent.includes('updated') && ${status} === 'ready'`);
+  await click('[aria-label="Pretty Print"]');
+  await waitFor('pretty print', `document.querySelectorAll('.cm-line').length > 2 && ${status} === 'ready'`);
+  await click('.tab.active .format-badge');
+  await update('#format-input', 'plain');
+  await key('Enter', '#format-input');
+  await waitFor('Manual format selection', `${tabs}.textContent.includes('.txt') && document.querySelector('.preview-pane').hidden && ${status} === 'ready'`);
+  await evaluate(`${el('.cm-content')}.focus()`);
+  await input(' ');
+  await waitFor('Manual format survives editing', `${tabs}.textContent.includes('.txt') && ${status} === 'ready'`);
+  await click('.tab.active .format-badge');
+  await update('#format-input', '.jso');
+  assert.equal(await evaluate(`document.querySelector('#format-suggestions .format-option').textContent`), 'JSON.json');
+  await key('Escape', '#format-input');
+  assert(await evaluate(`document.activeElement.matches('.tab.active .format-badge')`));
+  await click('.tab.active .format-badge');
+  await update('#format-input', 'auto');
+  await click('#format-suggestions [role="option"]');
+  await waitFor('Return to auto detection', `${tabs}.textContent.includes('.json') && !document.querySelector('.preview-pane').hidden && ${status} === 'ready'`);
+  console.log('Clickable format badge, autocomplete, keyboard selection and auto detection');
+  console.log('JSON, tree navigation, Unicode search, replacement, pretty print');
+  await update('[aria-label="Search document"]', '');
+
+  await load('<root xmlns="urn:demo"><item code="01">Café</item><item code="02" /></root>');
+  await waitFor('XML tree', `document.querySelector('.viewer-host').textContent.includes('@xmlns')`);
+  await update('[aria-label="Search mode"]', 'XPath', 'change');
+  await update('[aria-label="Search document"]', '//*[local-name()="item"]/@code');
+  await waitFor('XPath', `document.querySelector('.match-count').value === '1 / 2'`);
+  await update('[aria-label="Search document"]', '');
+  console.log('XML attributes and XPath');
+
+  await load('Name;Value;Notes\r\nAlice;1;"Line A\r\nLine B"\r\nBob;2;Last');
+  await waitFor('CSV', `document.querySelector('.viewer-host').textContent.includes('Alice') && document.querySelector('[aria-label="CSV delimiter"]').value === ';'`);
+  await key('ArrowDown');
+  await key('ArrowRight');
+  await waitFor('CSV keyboard selection', `document.querySelector('.csv-cell.current')?.textContent === '1'`);
+  await update('[aria-label="CSV delimiter"]', ',', 'change');
+  await waitFor('CSV delimiter override', `document.querySelector('.csv-cell')?.textContent === 'Name;Value;Notes'`);
+  console.log('CSV delimiter detection, multiline fields, selection and override');
+
+  await load('# Dashboard\n\n| Key | Value |\n| --- | --- |\n| one | two |\n\n```mermaid\nflowchart LR\nA-->B\n```');
+  await waitFor('Markdown table and Mermaid SVG', `!!document.querySelector('.markdown-preview table') && !!document.querySelector('.mermaid-diagram svg')`, 15000);
+  console.log('Markdown table and lazy Mermaid');
+  const source = '<!doctype html><meta charset="utf-8"><style>@media print{ @page{margin:14mm} }</style><h1>viewMosch print verification</h1>';
+  const pdfPath = join(temp, 'verification.pdf');
+  await evaluate(`window.__TAURI_INTERNALS__.invoke('save_pdf', {path: ${JSON.stringify(pdfPath)}, source:${JSON.stringify(source)}})`);
+  assert.equal((await readFile(pdfPath)).toString('ascii', 0, 5), '%PDF-');
+  console.log('Native headless print produced a PDF');
+
+  const csvPath = join(temp, 'large.csv');
+  await writeFile(csvPath, 'A;B;C;D;E;F;G;H;I;J\r\n' + Array.from({ length: 100_000 }, (_, i) => `row-${i};1;2;3;4;5;6;7;8;tail\r\n`).join(''));
+  // Direct IPC verifies native read and the actual windowed CSV index without automating a system file dialog.
+  const measurement = await evaluate(`(async () => {
+    const run = window.__TAURI_INTERNALS__.invoke;
+    const {name,source} = await run('read_file', {path:${JSON.stringify(csvPath)}});
+    const result = await run('parse', {id: 9000, revision:1, name, input:{kind:'full',text:source}});
+    const data = await run('csv_slice', {id:9000,revision:1,rows:[99999,100001],columns:[8,10]});
+    await run('release',{id:9000});
+    return {result, data};
+  })()`);
+  assert.equal(measurement.result.units, 100001);
+  assert.deepEqual(measurement.data, [['8', 'tail'], ['8', 'tail']]);
+  console.log('100,001-record CSV indexed in', measurement.result.elapsed.toFixed(1), 'ms');
+  const drop = path => evaluate(`window.__TAURI_INTERNALS__.invoke('plugin:event|emit_to',{target:{kind:'AnyLabel',label:'main'},event:'tauri://drag-drop',payload:{paths:[${JSON.stringify(path)}],position:{x:40,y:40}}})`);
+  await drop(csvPath);
+  await waitFor('CSV drop and render', `${tabs}.textContent.includes('large.csv') && document.querySelectorAll('.csv-cell').length > 20`, 15000);
+  await evaluate(`${el('.viewer-host')}.scrollTop=99980*28`);
+  await waitFor('CSV window at end of file', `[...document.querySelectorAll('.csv-index')].some(row=>row.textContent==='100001')`);
+  const cells = await evaluate(`document.querySelectorAll('.csv-cell').length`);
+  assert(cells < 500);
+  assert(await evaluate(`!${el('[aria-label="Copy"]')}.disabled`));
+  for (const width of [650, 950, 1300]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    assert(await evaluate(`document.querySelector('#app').scrollWidth <= window.innerWidth`), `Horizontal overflow at ${width}px`);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  console.log('100,001-record CSV drag event and virtualization:', cells, 'mounted cells');
+
+  const markdownPath = join(temp, 'long.md');
+  await writeFile(markdownPath, '# Long preview\n\n' + Array.from({ length: 270 }, (_, i) => `Paragraph ${i}\n\n`).join(''));
+  await drop(markdownPath);
+  await waitFor('First Markdown page', `!!document.querySelector('.markdown-page h1')`);
+  assert.equal(await evaluate(`document.querySelector('.markdown-preview').textContent.includes('Paragraph 269')`), false);
+  await evaluate(`${el('.viewer-host')}.scrollTop=${el('.viewer-host')}.scrollHeight`);
+  await waitFor('Last Markdown page', `document.querySelector('.markdown-preview').textContent.includes('Paragraph 269')`);
+  console.log('Long Markdown preview loads later pages on scroll');
+
+  const textPath = join(temp, 'line-endings.txt');
+  await writeFile(textPath, 'alpha\r\nbeta\ngamma');
+  await drop(textPath);
+  await waitFor('Mixed-ending document', `${tabs}.textContent.includes('line-endings.txt') && ${status}==='ready'`);
+  await update('[aria-label="Search document"]', '\\r\\n');
+  await waitFor('Exact CRLF query', `document.querySelector('.match-count').value === '1 / 1'`);
+  await update('[aria-label="Replace with"]', '\\r');
+  await click('[aria-label="Replace all"]');
+  await waitFor('Replace only line ending', `document.querySelector('.match-count').value === '0 matches' && !!document.querySelector('.tab.active .unsaved')`);
+  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'s',bubbles:true}))`);
+  await waitFor('Native save Ctrl+S', `${status}==='saved'`);
+  assert.equal(await readFile(textPath, 'utf8'), 'alpha\rbeta\ngamma');
+  await update('[aria-label="Search document"]', '');
+  console.log('Mixed line endings, escaped CRLF replacement and Ctrl+S');
+
+  const diff = await evaluate(`(async () => {
+    const run = window.__TAURI_INTERNALS__.invoke;
+    const common = Array.from({length:20},(_,i)=>'same '+i+'\\n').join('');
+    const meta = await run('compare',{id:9001,left:{kind:'text',text:common+'before\\n'},right:{kind:'text',text:common+'after\\n'}});
+    const rows = await run('diff_slice',{id:9001,collapsed:true,start:0,count:20});
+    await run('release',{id:9001});
+    return {meta,rows};
+  })()`);
+  assert.equal(diff.meta.changes, 1);
+  assert(diff.rows.some(row => row.hidden === 14));
+  assert(diff.rows.at(-1).left.parts.some(part => part.emphasis));
+  console.log('Diff inline changes and collapse');
+  const common = Array.from({ length: 20 }, (_, i) => `common ${i}\n`).join('');
+  await load(common + 'old value\n');
+  await waitFor('Left comparison input', `${status}==='ready'`);
+  const left = await evaluate(`${tabs}.querySelector('.tab-name').textContent`);
+  await load(common + 'new value\n');
+  await waitFor('Right comparison input', `${status}==='ready'`);
+  await evaluate(`${tabs}.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:40,clientY:100}))`);
+  await evaluate(`[...document.querySelectorAll('.context-menu button')].find(button=>button.textContent===${JSON.stringify('Compare with ' + left)}).click()`);
+  await waitFor('Side-by-side comparison tab', `${tabs}.textContent.includes('diff') && !!document.querySelector('.diff-emphasis')`);
+  await click('[aria-label="Next change"]');
+  await waitFor('Diff change navigation', `!!document.querySelector('.diff-current')`);
+  assert(await evaluate(`document.querySelector('.diff-hidden').textContent.includes('14 unchanged')`));
+  console.log('Comparison context menu, diff tab and next change');
+
+  assert.deepEqual(errors, []);
+} finally {
+  socket?.close();
+  app.kill();
+  await finished;
+  await rm(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
