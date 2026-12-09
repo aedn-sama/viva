@@ -202,6 +202,51 @@ smoke: try {
   await send('Emulation.clearDeviceMetricsOverride');
   console.log('100,001-record CSV drag event and virtualization:', cells, 'mounted cells');
 
+  const logPath = join(temp, 'production.log');
+  const logRow = '2026-12-09T15:51:32Z;INFO;consumer;' + JSON.stringify({
+    topic: 'orders', msg: 'received', kafkamessage: JSON.stringify({
+      specversion: '1.0', type: 'order.created', data: { customer: 'Alice' },
+    }),
+  });
+  const warning = '2026-12-09T15:51:33Z WARN slow worker';
+  const failure = '2026-12-09T15:51:34Z ERROR worker failed\r\n    at process (worker.js:42)';
+  await writeFile(logPath, [logRow, warning, failure, ...Array(55000).fill(warning)].join('\r\n'));
+  await drop(logPath);
+  await waitFor('Log file and virtualization', `${tabs}.textContent.includes('production.log') && ${el('.log-count')}?.textContent.startsWith((55003).toLocaleString() + ' of ' + (55003).toLocaleString())`, 15000);
+  assert(await evaluate(`document.querySelectorAll('.log-row').length < 100`));
+  await waitFor('Full virtual log height', `${el('.log-stream .row-canvas')}.offsetHeight === 55003 * 28`);
+  await evaluate(`${el('.log-stream')}.scrollTop=${el('.log-stream')}.scrollHeight`);
+  await waitFor('Last log entry', `[...document.querySelectorAll('.log-id')].some(row=>row.textContent==='55004')`);
+  await click('.log-levels .level-error');
+  await waitFor('Log level filter', `${el('.log-count')}.textContent.startsWith('1 of') && ${el('.log-row')}?.textContent.includes('worker failed')`);
+  await click('.log-row');
+  assert.match(await evaluate(`${el('.log-inspector-body')}.textContent`), /worker\.js:42/);
+  await click('[aria-label="Raw"]');
+  assert.equal(await evaluate(`${el('.log-inspector-body pre')}.textContent`), failure);
+  await click('[aria-label="Copy raw"]');
+  await waitFor('Log copy', `${status} === 'Copied to clipboard'`);
+  await click('[aria-label="Close log details"]');
+  await click('.log-levels .level-error');
+  await update('[aria-label="Filter by topic"]', 'orders', 'change');
+  await update('[aria-label="Search log summaries and structured data"]', 'Alice');
+  await waitFor('Nested log search and topic filter', `${el('.log-count')}.textContent.startsWith('1 of') && ${el('.log-row')}?.textContent.includes('order.created')`);
+  await click('.log-row');
+  await evaluate(`[...document.querySelectorAll('.log-field summary')].find(item => item.textContent.startsWith('kafkamessage')).click()`);
+  await waitFor('Nested log inspector', `${el('.log-inspector-body')}.textContent.includes('specversion')`);
+  await click('.log-filters input[type=checkbox]');
+  await update('[aria-label="Search log summaries and structured data"]', '^unmatched$');
+  await waitFor('Log regular expression excludes entries', `${el('.log-count')}.textContent.startsWith('0 of')`);
+  await update('[aria-label="Search log summaries and structured data"]', 'customer.*Alice');
+  await waitFor('Log regular expression', `${el('.log-count')}.textContent.startsWith('1 of')`);
+  await update('[aria-label="Search log summaries and structured data"]', '[');
+  await waitFor('Invalid log expression', `${el('.log-count')}.matches('.error')`);
+  for (const width of [650, 950, 1300]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+    assert(await evaluate(`document.querySelector('#app').scrollWidth <= window.innerWidth`), `Log overflow at ${width}px`);
+  }
+  await send('Emulation.clearDeviceMetricsOverride');
+  console.log('55,003 log entries, virtual scroll, level/topic filters, nested search, raw/structured inspector and clipboard');
+
   const markdownPath = join(temp, 'long.md');
   await writeFile(markdownPath, '# Long preview\n\n' + Array.from({ length: 270 }, (_, i) => `Paragraph ${i}\n\n`).join(''));
   await drop(markdownPath);
@@ -251,6 +296,67 @@ smoke: try {
   await waitFor('Diff change navigation', `!!document.querySelector('.diff-current')`);
   assert(await evaluate(`document.querySelector('.diff-hidden').textContent.includes('14 unchanged')`));
   console.log('Comparison context menu, diff tab and next change');
+
+  const tabName = '.tab.active .tab-name';
+  for (const [fixture, expected, format] of [
+    ['First line: launch\nSecond line', 'First line launch', 'txt'],
+    ['{"product":"Catalog","count":2}', 'product Catalog', 'json'],
+    ['{"field":{}}', 'field', 'json'],
+    ['{"items":[{"kind":"gift"}]}', 'items', 'json'],
+    ['"Team, region";Owner\nFrance;Ana', 'Team region', 'csv'],
+    ['Introduction\n\n# Release C#\n\n~~~text\nexample\n~~~\n\n| A | B |\n| --- | --- |', 'Release C', 'md'],
+    ['2026-12-09T15:51:32Z;INFO;Worker;{"topic":"orders"}', 'topic orders', 'log'],
+  ]) {
+    await load(fixture);
+    await waitFor('Filename suggestion for ' + format, `document.querySelector('${tabName}')?.textContent === ${JSON.stringify(expected)} && ${tabs}.textContent.includes('.${format}')`);
+  }
+
+  const filenameInput = '[aria-label="Filename"]';
+  const point = await evaluate(`(() => {
+    const rect = ${el('.tab.active .tab-label')}.getBoundingClientRect();
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  })()`);
+  for (const clickCount of [1, 2]) {
+    await send('Input.dispatchMouseEvent', { ...point, type: 'mousePressed', button: 'left', clickCount });
+    await send('Input.dispatchMouseEvent', { ...point, type: 'mouseReleased', button: 'left', clickCount });
+  }
+  assert.equal(await evaluate(`${el(filenameInput)}?.value`), 'topic orders');
+  await update(filenameInput, 'Billing events.log');
+  await key('Enter', filenameInput);
+  assert.equal(await evaluate(`${el(tabName)}.textContent`), 'Billing events.log');
+  await key('F2', '.tab.active .tab-label');
+  await update(filenameInput, 'discard this name');
+  await key('Escape', filenameInput);
+  assert.equal(await evaluate(`${el(tabName)}.textContent`), 'Billing events.log');
+  await evaluate(`${el('.cm-content')}.focus()`);
+  await input(' ');
+  await waitFor('Custom filename survives a reparse', `${status} === 'ready' && ${el(tabName)}.textContent === 'Billing events.log'`);
+  console.log('Format-based names, double-click editing, F2, Escape and name persistence');
+
+  await drop(textPath);
+  await waitFor('Original document before Save As', `${tabs}.textContent.includes('line-endings.txt') && ${status} === 'ready'`);
+  await key('F2', '.tab.active .tab-label');
+  await update(filenameInput, 'renamed-copy.txt');
+  await key('Enter', filenameInput);
+  const renamedPath = join(temp, 'renamed-copy.txt');
+  await evaluate(`(() => {
+    const fetch = window.fetch;
+    const saveDialog = window.__TAURI_INTERNALS__.convertFileSrc('plugin:dialog|save', 'ipc');
+    window.fetch = (url, options) => {
+      if (url !== saveDialog) return fetch(url, options);
+      window.fetch = fetch;
+      window.testSaveDefaultPath = JSON.parse(options.body).options.defaultPath;
+      return Promise.resolve(new Response(JSON.stringify(${JSON.stringify(renamedPath)}), {
+        headers: { 'Content-Type': 'application/json', 'Tauri-Response': 'ok' },
+      }));
+    };
+  })()`);
+  await evaluate(`document.dispatchEvent(new KeyboardEvent('keydown',{ctrlKey:true,key:'s',bubbles:true}))`);
+  await waitFor('Save As finishes with the new name', `${status} === 'saved' && ${el(tabName)}.textContent === 'renamed-copy.txt'`);
+  assert.equal(await evaluate('window.testSaveDefaultPath'), renamedPath);
+  assert.equal(await readFile(renamedPath, 'utf8'), 'alpha\rbeta\ngamma');
+  assert.equal(await readFile(textPath, 'utf8'), 'alpha\rbeta\ngamma');
+  console.log('Renamed tab supplies the Save As filename and writes a new file');
 
   assert.deepEqual(errors, []);
   assert(await evaluate(`!!document.querySelector('.tab .unsaved')`));

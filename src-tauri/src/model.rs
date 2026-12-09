@@ -4,7 +4,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     ops::Range,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        LazyLock,
+    },
 };
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -23,6 +26,7 @@ pub enum Format {
     Sql,
     Abap,
     Txt,
+    Log,
 }
 
 impl Format {
@@ -34,6 +38,7 @@ impl Format {
                 "json5" => Self::Json5,
                 "jsonl" | "ndjson" => Self::Jsonl,
                 "xml" => Self::Xml,
+                "log" => Self::Log,
                 "csv" => Self::Csv,
                 "md" | "markdown" => Self::Md,
                 "yaml" | "yml" => Self::Yaml,
@@ -45,6 +50,12 @@ impl Format {
             .unwrap_or(Self::Txt);
         let sample = source.trim_start_matches('\u{feff}').trim_start();
         let prefix = &sample[..sample.floor_char_boundary(sample.len().min(16384))];
+        if explicit == Self::Log
+            || (matches!(explicit, Self::Txt | Self::Json | Self::Jsonl | Self::Csv)
+                && looks_like_log(prefix))
+        {
+            return Self::Log;
+        }
         let first = prefix.lines().next().unwrap_or("").trim_end();
         let upper = first.to_ascii_uppercase();
         let detected = if first.starts_with('<')
@@ -151,6 +162,77 @@ impl Format {
             _ => explicit,
         }
     }
+}
+
+static LOG_HEADER: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r"(?ix)^(?:",
+        r"\[?\d{4}[-/]\d\d[-/]\d\d[T\x20]\d\d:\d\d:\d\d[^\r\n]*?",
+        r"(?:[;|\t]\s*\{|\s(?:stdout|stderr)\s[FP]\s|[\x20|;\t\]\-]+\[?(?:trace|debug|info(?:rmation)?|notice|warn(?:ing)?|error|err|fatal|critical|crit|panic)\b)",
+        r"|\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:[.,]\d+)?(?:Z|[+-]\d\d:?\d\d)\s+\S",
+        r"|\[?(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)(?:\]|:)",
+        r"|<\d{1,3}>\d{1,3}\s(?:\d{4}-\d\d-\d\dT|-)\S*\s",
+        r"|(?:<\d{1,3}>)?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2}\s\d\d:\d\d:\d\d\s",
+        r"|[^\[]*\[\d{1,2}/[a-z]{3}/\d{4}:\d\d:\d\d:\d\d\s[+-]\d{4}\]\s\x22[^\x22]*\x22\s\d{3}\s",
+        r"|\[[a-z]{3}\s[a-z]{3}\s+\d{1,2}\s\d\d:\d\d:\d\d[^\]]*\]\s\[\w+",
+        r"|(?:\S+\s+)?(?:START|END|REPORT)\sRequestId:\s\S+",
+        r"|[\w@.-]+=(?:\x22(?:\\.|[^\x22\\])*\x22|\S*)\s+(?:[\w@.-]+=\S*\s+)*(?:level|severity|msg|message|ts|time|timestamp|topic)=",
+        r"|(?:level|severity|msg|message|ts|time|timestamp|topic)=(?:\x22(?:\\.|[^\x22\\])*\x22|\S*)\s+[\w@.-]+=",
+        r")",
+    ))
+    .expect("static log header pattern")
+});
+
+static CLOUDWATCH_EXPORT: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(concat!(
+        r#"(?s)^\s*(?:[\[{].*?"field"\s*:\s*"@(?:timestamp|message)""#,
+        r#"|(?:\[|\{.*?"(?:events|logEvents)"\s*:\s*\[)\s*\{[^}]*"(?:ingestionTime|logStreamName|eventId)"\s*:"#,
+        r#"|\{.*?"(?:events|logEvents)"\s*:\s*\[\s*\{[^}]*"(?:timestamp|message)"\s*:[^}]*"(?:timestamp|message)"\s*:)"#,
+    ))
+        .expect("static CloudWatch export pattern")
+});
+
+fn looks_like_log(sample: &str) -> bool {
+    if CLOUDWATCH_EXPORT.is_match(sample) {
+        return true;
+    }
+    sample.lines().take(32).any(|line| {
+        let line = line.trim();
+        if line.starts_with('{') {
+            let Ok(Value::Object(fields)) = serde_json::from_str(line) else {
+                return false;
+            };
+            let has = |keys: &[&str]| keys.iter().any(|key| fields.contains_key(*key));
+            return has(&["@message", "@logStream", "kafkamessage"])
+                || (has(&["topic"]) && has(&["partition", "offset", "group", "groupId"]))
+                || (fields.get("specversion").and_then(Value::as_str) == Some("1.0")
+                    && has(&["type"])
+                    && has(&["source"]))
+                || (has(&["log"]) && has(&["stream"]) && has(&["time"]))
+                || (has(&[
+                    "level",
+                    "severity",
+                    "severityText",
+                    "Level",
+                    "@l",
+                    "log.level",
+                ]) && has(&[
+                    "msg",
+                    "message",
+                    "Message",
+                    "RenderedMessage",
+                    "@m",
+                    "@mt",
+                    "event",
+                    "time",
+                    "timestamp",
+                    "ts",
+                    "Timestamp",
+                    "@t",
+                ]));
+        }
+        LOG_HEADER.is_match(line)
+    })
 }
 
 fn simple_key(key: &str) -> bool {
@@ -738,6 +820,53 @@ pub fn pretty(source: &str, format: Format) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detects_log_dialects_from_content_and_extension() {
+        let cases = [
+            ("runtime.LOG", "unstructured output"),
+            (
+                "unknown",
+                r#"2026-12-09T15:51:32Z;INFO;consumer;{"topic":"orders"}"#,
+            ),
+            (
+                "app.jsonl",
+                r#"{"level":30,"time":1796831494000,"msg":"started"}"#,
+            ),
+            ("container.txt", "2026-12-09T15:51:32Z stdout F ready"),
+            (
+                "unknown",
+                r#"ts=2026-12-09T15:51:32Z level=INFO msg="ready now""#,
+            ),
+            ("unknown", "<34>1 2026-12-09T15:51:32Z host app - - - ready"),
+            ("unknown", "Dec  9 15:51:32 host app: ready"),
+            (
+                "unknown",
+                r#"127.0.0.1 - - [09/Dec/2026:15:51:41 +0100] "GET /home HTTP/1.1" 404 12"#,
+            ),
+            (
+                "unknown",
+                "[Wed Dec  9 15:51:43.123456 2026] [core:error] code AH001",
+            ),
+            (
+                "unknown",
+                "2026/12/09 15:51:42 [error] 12#12: upstream failed",
+            ),
+            ("unknown", "REPORT RequestId: abcd Duration: 12 ms"),
+            (
+                "export.json",
+                r#"{"events":[{"timestamp":1796831494000,"message":"ok","eventId":"x"}]}"#,
+            ),
+            ("unknown", "[INFO] ready"),
+        ];
+        for (name, text) in cases {
+            assert!(Format::detect(name, text) == Format::Log, "{name}: {text}");
+        }
+        assert!(
+            Format::detect("data.jsonl", "{\"name\":\"a\"}\n{\"name\":\"b\"}") == Format::Jsonl
+        );
+        assert!(Format::detect("settings.toml", "level = \"info\"") == Format::Toml);
+    }
 
     #[test]
     fn csv_preserves_quoted_newlines_when_windowed() {

@@ -7,6 +7,8 @@ import { EditorView } from '@codemirror/view';
 import { configureEditor, editorState, LineBreaks, highlighted, normalize, select, setColumns, type Format } from './editor';
 import { action, csvViewer, diffViewer, node, treeViewer, type DiffMeta, type Metadata, type Scope, type ViewHandle } from './viewers';
 import { exportDocument, exportMarkdown, previewMarkdown, type MarkdownPage } from './markdown';
+import { logViewer } from './log-viewer';
+import { parseLog } from './logs';
 import './style.css';
 
 type Encoding = 'utf8' | 'utf16le' | 'utf16be';
@@ -18,6 +20,7 @@ type Doc = {
   kind: 'document';
   id: number;
   name: string;
+  nameEdited?: boolean;
   path?: string;
   editor: EditorState;
   pending: ChangeSet;
@@ -49,7 +52,7 @@ const fileFormats = [
   ['json', 'JSON'], ['json5', 'JSON5'], ['jsonl', 'JSON Lines', 'ndjson'],
   ['xml', 'XML'], ['csv', 'CSV'], ['md', 'Markdown', 'markdown'],
   ['yaml', 'YAML', 'yml'], ['toml', 'TOML'], ['sql', 'SQL'],
-  ['abap', 'ABAP'], ['txt', 'Plain text', 'text'],
+  ['abap', 'ABAP'], ['log', 'Log stream'], ['txt', 'Plain text', 'text'],
 ] as const satisfies readonly (readonly [Format, string, string?])[];
 const formatOptions = [
   { value: undefined, label: 'Auto detect', terms: ['auto', 'automatic'] },
@@ -188,7 +191,7 @@ app.append(top, tabStrip, panes, footer, context, formatPicker, closeDialog);
 const tabs = new Map<number, Tab>();
 let active: Tab | undefined;
 let nextId = 0;
-let untitled = 0;
+let renameInput: HTMLInputElement | undefined;
 let view: ViewHandle | undefined;
 let markdownView: ReturnType<typeof previewMarkdown> | undefined;
 let lastViewer = '';
@@ -205,7 +208,7 @@ const editor = new EditorView({ parent: editorHost });
 const structural = new Set<Format>(['xml', 'json', 'json5', 'jsonl']);
 const scope = (doc: Doc): Scope => ({ id: doc.id, revision: doc.revision });
 const source = (doc: Doc): string => doc.lineBreaks.slice(doc.editor.doc);
-const dirty = (tab: Tab) => tab.kind === 'document' && (!tab.editor.doc.eq(tab.saved) || !tab.lineBreaks.equals(tab.savedBreaks));
+const dirty = (tab: Tab) => tab.kind === 'document' && (tab.nameEdited || !tab.editor.doc.eq(tab.saved) || !tab.lineBreaks.equals(tab.savedBreaks));
 
 function status(message?: string, error = false) {
   statusName.textContent = active?.name ?? '';
@@ -356,12 +359,17 @@ function hideMenus() {
 }
 
 function renderTabs() {
+  if (renameInput) return;
   const focusedBadge = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.formatTab : undefined;
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.tab : undefined;
   tabList.replaceChildren(...Array.from(tabs.values(), tab => {
     const group = node('div', 'tab');
     group.classList.toggle('active', active === tab);
-    const label = action('', () => activate(tab));
+    const label = action('', () => {
+      if (active !== tab) {
+        activate(tab, label);
+      }
+    });
     label.className = 'tab-label';
     label.dataset.tab = String(tab.id);
     label.setAttribute('role', 'tab');
@@ -375,6 +383,8 @@ function renderTabs() {
     close.className = 'tab-close';
     group.append(label);
     if (tab.kind === 'document') {
+      label.title += ' · Double-click or press F2 to rename';
+      label.addEventListener('dblclick', () => editFilename(tab, label));
       const badge = action(`.${tab.format}`, () => openFormatPicker(tab), `Change file format for ${tab.name} (.${tab.format})`);
       badge.className = 'badge format-badge';
       badge.dataset.formatTab = String(tab.id);
@@ -390,6 +400,11 @@ function renderTabs() {
       if (tab.kind === 'document') openContext(tab, event.clientX, event.clientY);
     });
     label.addEventListener('keydown', event => {
+      if (event.key === 'F2' && tab.kind === 'document') {
+        event.preventDefault();
+        editFilename(tab, label);
+        return;
+      }
       const entries = Array.from(tabs.values());
       const i = entries.indexOf(tab);
       if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
@@ -413,6 +428,44 @@ function renderTabs() {
   current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   if (focusedBadge) formatBadge(Number(focusedBadge))?.focus({ preventScroll: true });
   if (formatTab) positionFormatPicker();
+}
+
+function editFilename(doc: Doc, label: HTMLButtonElement) {
+  if (renameInput || doc.saving) return;
+  if (active !== doc) activate(doc, label);
+  const input = node('input', 'tab-name');
+  input.setAttribute('aria-label', 'Filename');
+  input.value = doc.name;
+  input.size = 18;
+  input.maxLength = 180;
+  renameInput = input;
+  const finish = (reason: 'enter' | 'escape' | 'blur') => {
+    if (renameInput !== input) return;
+    renameInput = undefined;
+    const name = input.value.trim();
+    if (reason !== 'escape' && name && name !== doc.name) {
+      if (/[<>:"/\\|?*\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) {
+        status('Enter a filename valid on Windows.', true);
+      } else {
+        doc.name = name;
+        doc.nameEdited = name !== doc.path?.split(/[\\/]/).pop();
+        status();
+      }
+    }
+    renderTabs();
+    if (reason !== 'blur') tabList.querySelector<HTMLElement>(`[data-tab="${doc.id}"]`)?.focus({ preventScroll: true });
+  };
+  input.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' && event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    finish(event.key === 'Enter' ? 'enter' : 'escape');
+  });
+  input.addEventListener('blur', () => finish('blur'));
+  label.replaceWith(input);
+  input.focus();
+  const suffix = doc.name.lastIndexOf('.');
+  input.setSelectionRange(0, suffix > 0 && doc.path ? suffix : doc.name.length);
 }
 
 function updateTabDirty(doc: Doc) {
@@ -440,7 +493,7 @@ function resetViewer() {
 
 function layout() {
   const doc = active?.kind === 'document' ? active : undefined;
-  const hasPreview = Boolean(doc && (structural.has(doc.format) || doc.format === 'csv' || doc.format === 'md'));
+  const hasPreview = Boolean(doc && (structural.has(doc.format) || doc.format === 'csv' || doc.format === 'md' || doc.format === 'log'));
   const showPreview = Boolean(active?.kind === 'diff' || (hasPreview && doc?.showViewer));
   preview.hidden = !showPreview;
   editPane.hidden = !doc || (showPreview && !doc.showEditor);
@@ -478,7 +531,7 @@ function showContent() {
   }
   const doc = active;
   const format = doc.format;
-  previewTitle.textContent = format === 'csv' ? 'CSV' : format === 'md' ? 'MARKDOWN' : 'STRUCTURE';
+  previewTitle.textContent = format === 'csv' ? 'CSV' : format === 'md' ? 'MARKDOWN' : format === 'log' ? 'LOG STREAM' : 'STRUCTURE';
   if (!doc.meta || doc.revision !== doc.parsed) return;
   const metadata = doc.meta;
   const key = `${doc.id}:${format}:${format === 'md' ? (doc.editor.doc.length ? 'md' : 'empty') : doc.parsed}`;
@@ -500,6 +553,7 @@ function showContent() {
       if (focus && editPane.hidden) { doc.showEditor = true; layout(); }
       if (!editPane.hidden) select(editor, doc.lineBreaks.offset(doc.editor.doc, offset), undefined, focus);
     }, () => status());
+    else if (format === 'log') view = logViewer(viewerHost, source(doc));
     else if (format === 'md') markdownView = previewMarkdown(viewerHost);
   }
   if (format === 'md' && markdownView) {
@@ -536,7 +590,8 @@ function toggleColumns() {
   editor.focus();
 }
 
-function activate(tab: Tab) {
+function activate(tab: Tab, clickedLabel?: HTMLButtonElement) {
+  renameInput?.blur();
   closeFormatPicker();
   if (active?.kind === 'document') active.editor = editor.state;
   if (active !== tab) resetViewer();
@@ -550,7 +605,15 @@ function activate(tab: Tab) {
   } else {
     editor.setState(EditorState.create());
   }
-  renderTabs();
+  if (clickedLabel) {
+    for (const label of tabList.querySelectorAll<HTMLButtonElement>('[data-tab]')) {
+      const current = label.dataset.tab === String(tab.id);
+      label.parentElement?.classList.toggle('active', current);
+      label.setAttribute('aria-selected', String(current));
+      label.tabIndex = current ? 0 : -1;
+    }
+    clickedLabel.focus();
+  } else renderTabs();
   showContent();
   setupSearchModes();
   clearHits();
@@ -560,7 +623,7 @@ function activate(tab: Tab) {
 
 function newDocument(file?: Loaded, reveal = true): Doc {
   const id = ++nextId;
-  const name = file?.name ?? (++untitled === 1 ? 'Untitled' : `Untitled ${untitled}`);
+  const name = file?.name ?? 'New document';
   const text = normalize(file?.source ?? '');
   const lineBreaks = LineBreaks.read(file?.source ?? '');
   const extension = name.split('.').pop()?.toLowerCase();
@@ -587,6 +650,58 @@ function newDocument(file?: Loaded, reveal = true): Doc {
   }
   scheduleParse(doc, true);
   return doc;
+}
+
+function suggestFilename(text: Text, format: Format, delimiter: string | null): string {
+  const sample = text.sliceString(0, Math.min(text.length, 32_768)).trimStart();
+  const firstLine = sample.split('\n', 1)[0].trim();
+  let suggestion = firstLine;
+  if (format === 'log' || format === 'json' || format === 'jsonl' || format === 'json5') {
+    const row = parseLog(sample).next().value;
+    if (row && typeof row === 'object' && row.format !== 'plain-log') {
+      const firstField = Object.entries(row.structuredData)[0];
+      if (firstField) {
+        const [key, value] = firstField;
+        suggestion = typeof value === 'object' && value !== null ? key : key + ' ' + String(value);
+      }
+    } else {
+      const pair = /^[{[]\s*[{]?\s*(?:"([^"]+)"|'([^']+)'|([\w$.-]+))\s*:\s*("[^"]*"|'[^']*'|[^,\r\n}\]]+)/.exec(sample);
+      if (pair) {
+        const key = pair[1] ?? pair[2] ?? pair[3];
+        const value = pair[4];
+        suggestion = /^[{\[]/.test(value) ? key : key + ' ' + value;
+      }
+      else if (format === 'log' && row && typeof row === 'object') suggestion = row.summary;
+    }
+  } else if (format === 'csv') {
+    const quoted = /^"((?:[^"]|"")*)"/.exec(sample);
+    suggestion = quoted ? quoted[1].replace(/""/g, '"') : firstLine.split(delimiter ?? ',')[0];
+  } else if (format === 'md') {
+    let previous = '';
+    let fence = '';
+    for (const line of text.iterLines()) {
+      const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+      if (marker) {
+        if (!fence) fence = marker;
+        else if (marker[0] === fence[0] && marker.length >= fence.length) fence = '';
+        previous = '';
+        continue;
+      }
+      if (fence) continue;
+      const heading = /^ {0,3}#{1,6}\s+(.+?)(?:[ \t]+#+)?\s*$/.exec(line);
+      if (heading) { suggestion = heading[1]; break; }
+      if (previous && /^ {0,3}(?:=+|-+)\s*$/.test(line)) { suggestion = previous; break; }
+      previous = line.trim();
+    }
+  } else if (format === 'xml') {
+    suggestion = /<([\w:.-]+)(?=[\s/>])/.exec(sample)?.[1] ?? firstLine;
+  } else if (format === 'yaml' || format === 'toml') {
+    suggestion = sample.split('\n').find(line => /^\s*[^#;\s][^=:]*[=:]/.test(line)) ?? firstLine;
+  }
+  const clean = Array.from(suggestion.replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim())
+    .slice(0, 76).join('').trimEnd();
+  if (!clean) return 'New document';
+  return /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(clean) ? `_${clean}` : clean;
 }
 
 function scheduleParse(doc: Doc, immediate = false) {
@@ -624,7 +739,7 @@ async function parse(doc: Doc): Promise<void> {
   const input = doc.parsed < 0 || doc.rawEditsAt > doc.parsed
     ? { kind: 'full', text: source(doc) }
     : { kind: 'patch', base: doc.parsed, edits };
-  const job = invoke<Metadata>('parse', { ...scope(doc), name: doc.name, input, delimiter: doc.delimiter, formatOverride: doc.formatOverride ?? null }).then(meta => {
+  const job = invoke<Metadata>('parse', { ...scope(doc), name: doc.path?.split(/[\\/]/).pop() ?? '', input, delimiter: doc.delimiter, formatOverride: doc.formatOverride ?? null }).then(meta => {
     if (!tabs.has(doc.id)) return;
     doc.parsed = revision;
     doc.indexed = text;
@@ -634,6 +749,8 @@ async function parse(doc: Doc): Promise<void> {
     const wasLarge = Boolean(doc.meta && doc.meta.bytes >= 10_000_000);
     doc.format = meta.format;
     doc.meta = meta;
+    const previousName = doc.name;
+    if (!doc.path && !doc.nameEdited) doc.name = suggestFilename(text, meta.format, meta.delimiter);
     if (active === doc) {
       if (formatChanged || wasLarge !== (meta.bytes >= 10_000_000)) {
         configureEditor(editor, doc.format, meta.bytes >= 10_000_000);
@@ -644,7 +761,7 @@ async function parse(doc: Doc): Promise<void> {
       scheduleSearch();
       status();
     }
-    if (formatChanged) renderTabs();
+    if (formatChanged || doc.name !== previousName) renderTabs();
   }).catch(error => {
     if (String(error) !== 'Cancelled' && active === doc && revision === doc.revision) status(String(error), true);
   }).finally(() => {
@@ -683,7 +800,7 @@ async function loadPaths(paths: string[]) {
   if (failures.length) status(failures.join(' · '), true);
 }
 
-const filters = [{ name: 'Supported files', extensions: ['json', 'json5', 'jsonl', 'xml', 'csv', 'md', 'markdown', 'yaml', 'yml', 'toml', 'sql', 'abap', 'txt'] }, { name: 'All files', extensions: ['*'] }];
+const filters = [{ name: 'Supported files', extensions: ['json', 'json5', 'jsonl', 'ndjson', 'xml', 'csv', 'md', 'markdown', 'yaml', 'yml', 'toml', 'sql', 'abap', 'log', 'txt'] }, { name: 'All files', extensions: ['*'] }];
 
 async function openDocuments() {
   const paths = await open({ multiple: true, filters });
@@ -694,16 +811,22 @@ async function openDocuments() {
 async function saveDocument() {
   if (active?.kind !== 'document' || active.saving) return;
   const doc = active;
-  const snapshot = doc.editor.doc;
-  const breaks = doc.lineBreaks;
+  renameInput?.blur();
   doc.saving = true;
   layout();
   try {
-    const defaultPath = doc.path ?? (doc.name.includes('.') ? doc.name : `${doc.name}.${doc.format}`);
-    const path = doc.path ?? await save({ defaultPath, filters: [{ name: 'Document', extensions: [doc.format] }, filters[1]] });
+    if (!doc.path || doc.nameEdited) await parsed(doc);
+    const snapshot = doc.editor.doc;
+    const breaks = doc.lineBreaks;
+    const filename = doc.nameEdited && /\.[^.]+$/.test(doc.name) ? doc.name
+      : `${doc.name}.${doc.format}`;
+    const directory = doc.path?.match(/^.*[\\/]/)?.[0] ?? '';
+    const path = doc.path && !doc.nameEdited ? doc.path
+      : await save({ defaultPath: directory + filename, filters: [{ name: 'Document', extensions: [doc.format] }, filters[1]] });
     if (!path) return;
     await invoke('write_file', { path, source: breaks.slice(snapshot), encoding: doc.encoding });
     doc.path = path;
+    doc.nameEdited = false;
     doc.name = path.split(/[\\/]/).pop() || doc.name;
     doc.saved = snapshot;
     doc.savedBreaks = breaks;

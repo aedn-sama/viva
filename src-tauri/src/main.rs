@@ -615,6 +615,15 @@ async fn replace(
 }
 
 #[tauri::command]
+async fn copy_log_text(text: String) -> Result<()> {
+    worker(move || {
+        let mut clipboard = arboard::Clipboard::new().map_err(|error| error.to_string())?;
+        clipboard.set_text(text).map_err(|error| error.to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 async fn pretty_print(state: State<'_, Shared>, id: u32, revision: u32) -> Result<String> {
     let (source, format) = snapshot(&state, id, revision)?;
     worker(move || model::pretty(&source, format)).await
@@ -800,6 +809,7 @@ fn main() {
             search_page,
             replace,
             pretty_print,
+            copy_log_text,
             compare,
             diff_metadata,
             diff_change,

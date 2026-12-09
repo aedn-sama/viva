@@ -12,7 +12,7 @@ import { toml } from '@codemirror/legacy-modes/mode/toml';
 import { javascript } from '@codemirror/legacy-modes/mode/javascript';
 import { highlightTree, tagHighlighter, tags } from '@lezer/highlight';
 
-export type Format = 'json' | 'json5' | 'jsonl' | 'xml' | 'csv' | 'md' | 'yaml' | 'toml' | 'sql' | 'abap' | 'txt';
+export type Format = 'json' | 'json5' | 'jsonl' | 'xml' | 'csv' | 'md' | 'yaml' | 'toml' | 'sql' | 'abap' | 'log' | 'txt';
 
 const abap = StreamLanguage.define({
   token(stream) {
@@ -28,7 +28,7 @@ const abap = StreamLanguage.define({
 const languages: Record<Format, Language | null> = {
   json: json().language, json5: StreamLanguage.define(javascript), jsonl: json().language,
   xml: xml().language, csv: null, md: markdownLanguage, yaml: yaml().language,
-  toml: StreamLanguage.define(toml), sql: sql().language, abap, txt: null,
+  toml: StreamLanguage.define(toml), sql: sql().language, abap, log: null, txt: null,
 };
 
 const styles = [
