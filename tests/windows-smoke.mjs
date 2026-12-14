@@ -166,7 +166,20 @@ smoke: try {
   assert(await evaluate(`[...document.querySelectorAll('.cm-content span')]
     .some(span => span.textContent.includes('deleted text') && getComputedStyle(span).textDecorationLine === 'line-through')`));
   console.log('JSON punctuation is undecorated and Markdown strikethrough renders');
-  console.log('Markdown table and lazy Mermaid');
+  await click('.pane-switches button:last-child');
+  await waitFor('Centered standalone Markdown preview', `(() => {
+    const host = document.querySelector('.viewer-host');
+    const page = document.querySelector('.markdown-preview').getBoundingClientRect();
+    return !document.querySelector('.panes.split') &&
+      Math.abs(page.left - host.getBoundingClientRect().left - (host.clientWidth - page.width) / 2) < 1;
+  })()`);
+  await click('.mermaid-diagram button');
+  await waitFor('Enlarged Mermaid diagram', `document.querySelector('.diagram-dialog[open] svg')?.clientWidth >
+    document.querySelector('.mermaid-diagram svg').clientWidth`);
+  await click('.diagram-dialog button');
+  await waitFor('Diagram closed', `!document.querySelector('.diagram-dialog')`);
+  await click('.pane-switches button:last-child');
+  console.log('Centered Markdown preview and Mermaid enlargement');
   const source = '<!doctype html><meta charset="utf-8"><style>@media print{ @page{margin:14mm} }</style><h1>viewMosch print verification</h1>';
   const pdfPath = join(temp, 'verification.pdf');
   await evaluate(`window.__TAURI_INTERNALS__.invoke('save_pdf', {path: ${JSON.stringify(pdfPath)}, source:${JSON.stringify(source)}})`);

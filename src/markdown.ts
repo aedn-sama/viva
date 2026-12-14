@@ -37,13 +37,31 @@ function renderDiagram(source: string): Promise<string> {
   return promise;
 }
 
-async function diagram(code: HTMLElement, target: HTMLElement) {
+function enlargeDiagram(svg: string) {
+  const dialog = node('dialog', 'diagram-dialog');
+  dialog.setAttribute('aria-label', 'Enlarged diagram');
+  const close = node('button', '', 'Close');
+  close.onclick = () => dialog.close();
+  const canvas = node('div', 'diagram-canvas');
+  canvas.innerHTML = svg.replace(/vm-diagram-\d+/g, `vm-plot-${++serial}`);
+  dialog.append(close, canvas);
+  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
+async function diagram(code: HTMLElement, target: HTMLElement, mode: 'preview' | 'export') {
   try {
     const svg = await renderDiagram(code.textContent ?? '');
     const namespace = `vm-plot-${++serial}`;
     const content = node('div');
     content.innerHTML = svg.replace(/vm-diagram-\d+/g, namespace);
     target.replaceChildren(content);
+    if (mode === 'preview') {
+      const enlarge = node('button', '', 'Enlarge diagram');
+      enlarge.onclick = () => enlargeDiagram(svg);
+      target.prepend(enlarge);
+    }
   } catch (error) {
     target.replaceChildren(node('pre', 'diagram-error', String(error)));
   }
@@ -76,7 +94,7 @@ export function previewMarkdown(host: HTMLElement) {
       if (!entry.isIntersecting) continue;
       diagrams.unobserve(entry.target);
       const code = pending.get(entry.target);
-      if (code && entry.target instanceof HTMLElement) void diagram(code, entry.target);
+      if (code && entry.target instanceof HTMLElement) void diagram(code, entry.target, 'preview');
     }
   }, { root: host, rootMargin: '120px' });
   let pages: Page[] = [];
@@ -156,7 +174,7 @@ export async function exportMarkdown(source: string): Promise<string> {
   for (const code of article.querySelectorAll<HTMLElement>('pre > code.language-mermaid')) {
     const holder = node('div', 'mermaid-diagram');
     code.parentElement?.replaceWith(holder);
-    await diagram(code, holder);
+    await diagram(code, holder, 'export');
   }
   return article.outerHTML;
 }

@@ -106,6 +106,7 @@ input::placeholder { color: var(--muted) }
 .csv-resize:hover { background: var(--accent) }
 .csv-corner { border: 0; border-radius: 0; line-height: 1; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line) }
 .markdown-preview { padding: 14px 18px 30px; max-width: 80ch; font-size: 14px; line-height: 1.62; overflow-wrap: anywhere }
+.panes:not(.split) .markdown-preview { margin-inline: auto; max-width: 110ch }
 .markdown-page > * { content-visibility: auto; contain-intrinsic-size: auto 28px }
 .markdown-page > :first-child { margin-top: 0 }
 .markdown-preview h1, .markdown-preview h2, .markdown-preview h3 { line-height: 1.25 }
@@ -161,8 +162,14 @@ input::placeholder { color: var(--muted) }
 .format-empty { margin: 0; padding: 5px 7px }
 
 
-.close-dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 14px; max-width: calc(100vw - 24px) }
-.close-dialog::backdrop { background: #0008 }
+.mermaid-diagram svg { display: block; margin-inline: auto }
+.mermaid-diagram > button, .diagram-dialog > button { display: block; margin: 0 0 6px auto; font-size: 12px }
+.diagram-dialog { width: 96vw; height: 94vh; padding: 12px }
+.diagram-dialog[open] { display: flex; flex-direction: column }
+.diagram-canvas { flex: 1; min-height: 0 }
+.diagram-canvas svg { width: 100%; height: 100%; max-width: none !important }
+.diagram-dialog, .close-dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 5px; padding: 14px; max-width: calc(100vw - 24px) }
+.diagram-dialog::backdrop, .close-dialog::backdrop { background: #0008 }
 .close-dialog p { margin: 0 0 12px }
 .close-actions { display: flex; justify-content: flex-end; gap: 6px }
 
